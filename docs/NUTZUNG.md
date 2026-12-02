@@ -156,9 +156,26 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Der Proxy liest sie 30 s nach dem Start und danach alle 24 h.
 - Adresse: `https://raw.githubusercontent.com/xmarzl/tool-token-proxy/main/VERSION`
 - Vergleich mit `CFBundleShortVersionString` in `Info.plist`, zahlenweise (2.10 > 2.9).
-- Neuer: Menüleiste zeigt „Update <Version> verfügbar …". Klick öffnet die Projektseite.
+- Neuer: Menüleiste zeigt „Update <Version> installieren …".
+- Klick öffnet den Dialog „Version <X> installieren? Ja / Nein".
+- Bei Ja: Download, Prüfsumme, macOS-Passwortdialog, Austausch, Neustart.
+- Läuft die App nicht im geschützten Ordner `/Library/Application Support/token-proxy/`, öffnet der Klick nur die Projektseite.
 - `/_status` zeigt `version` und `update`.
-- Installiert wird nie selbst. Das Programm liegt root-geschützt. Update: `git pull`, `zsh quelle/build.sh`, `zsh werkzeuge/programm-aktualisieren.sh`.
+- Installiert wird nie still. Immer erst Dialog „Ja", dann Passwortdialog.
+- Quelle: GitHub-Release `v<Version>` mit `Token-Proxy.zip` und `Token-Proxy.zip.sha256`.
+- Der Proxy prüft die SHA-256-Summe. Der Helfer prüft sie als root erneut an einer root-eigenen Kopie.
+- Der Helfer prüft Bundle-ID, Version und Signatur der entpackten App.
+- Der Helfer (`Contents/Resources/update-helfer.sh`) startet nur aus dem root-eigenen Ordner und nur ohne Schreibrecht für andere.
+- Ziel ist fest `/Library/Application Support/token-proxy/Token-Proxy.app`. Config bleibt.
+- Neustart per `launchctl kickstart -k`. Log: `Selbst-Update …`.
+- Grenze: Die Prüfsumme liegt im selben Release. Sie schützt vor kaputten Downloads, nicht vor einem gekaperten GitHub-Konto.
+- Handarbeit bleibt möglich: `git pull`, `zsh quelle/build.sh`, `zsh werkzeuge/programm-aktualisieren.sh`.
+- Version 2.1 und älter kann das nicht. Einmal von Hand auf 2.2 oder höher.
 - Gesendet wird nur die Anfrage (IP, User-Agent `Token-Proxy/<Version>`). Keine Config, keine Schlüssel.
 - Abschalten: `"update_pruefung": false` in der Config.
-- Neue Version veröffentlichen: `VERSION` und `CFBundleShortVersionString` gleichzeitig erhöhen.
+- Neue Version veröffentlichen:
+  1. `VERSION` und `CFBundleShortVersionString` gleichzeitig erhöhen, `CFBundleVersion` +1.
+  2. `zsh werkzeuge/release-bauen.sh` baut `Token-Proxy.zip` und `.sha256`.
+  3. Commit auf dem Arbeitszweig, Zweig pushen.
+  4. `gh release create v<Version> quelle/build/release/Token-Proxy.zip quelle/build/release/Token-Proxy.zip.sha256 --target <Zweig>`
+  5. Erst danach Zweig nach `main` bringen. Dann sieht der Proxy `VERSION`. Sonst findet er ein Update ohne Download.

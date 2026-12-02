@@ -18,6 +18,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BUILD/Token-Proxy" "$APP/Contents/MacOS/Token-Proxy"
 cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp Info.plist "$APP/Contents/Info.plist"
+cp update-helfer.sh "$APP/Contents/Resources/update-helfer.sh"
+chmod 755 "$APP/Contents/Resources/update-helfer.sh"
 codesign --force --sign - --identifier com.breathworkspace.token-proxy "$APP"
 echo "gebaut: $APP"
 
