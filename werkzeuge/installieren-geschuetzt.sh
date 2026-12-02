@@ -24,7 +24,7 @@ sudo ditto "$Q/build/Token-Proxy.app" "$Z/Token-Proxy.app"
 sudo cp "$ALT_CONFIG" "$Z/config.json"
 
 echo "4/6 LaunchAgent schreiben (System-Ebene)"
-sed "s|/Users/mdi/Applications/Token-Proxy.app|$Z/Token-Proxy.app|" "$Q/$ID.plist" | sudo tee "/Library/LaunchAgents/$ID.plist" >/dev/null
+sed -e "s|__APP__|$Z/Token-Proxy.app|" -e "s|__HOME__|$HOME|" "$Q/$ID.plist" | sudo tee "/Library/LaunchAgents/$ID.plist" >/dev/null
 
 echo "5/6 Besitzer root, für andere nicht schreibbar"
 sudo chown -R root:wheel "$Z" "/Library/LaunchAgents/$ID.plist"

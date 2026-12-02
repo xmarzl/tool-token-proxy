@@ -150,3 +150,15 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 ```
 - Neue Programmversion: `cd ~/Documents/Projects/tmp/token-proxy && ./build.sh`, danach `zsh ~/.local/share/token-proxy/programm-aktualisieren.sh`. Config bleibt. (`installieren-geschuetzt.sh` nicht mehr nutzen: es braucht `~/.config/token-proxy/config.json`, die nicht mehr existiert, und würde die Config überschreiben.)
 - Alles in einem Lauf (Bitwarden lesen, Login, Eintrag ordnen, Config, Programm, Test): `python3 -I ~/.local/share/token-proxy/gsc-einrichten.py`. Liest ID und Secret aus `api-googlesearchconsole` am Muster, keine JSON nötig.
+
+## Update-Prüfung
+- Datei `VERSION` im Repo (Zweig `main`) nennt die aktuelle Version.
+- Der Proxy liest sie 30 s nach dem Start und danach alle 24 h.
+- Adresse: `https://raw.githubusercontent.com/xmarzl/tool-token-proxy/main/VERSION`
+- Vergleich mit `CFBundleShortVersionString` in `Info.plist`, zahlenweise (2.10 > 2.9).
+- Neuer: Menüleiste zeigt „Update <Version> verfügbar …". Klick öffnet die Projektseite.
+- `/_status` zeigt `version` und `update`.
+- Installiert wird nie selbst. Das Programm liegt root-geschützt. Update: `git pull`, `zsh quelle/build.sh`, `zsh werkzeuge/programm-aktualisieren.sh`.
+- Gesendet wird nur die Anfrage (IP, User-Agent `Token-Proxy/<Version>`). Keine Config, keine Schlüssel.
+- Abschalten: `"update_pruefung": false` in der Config.
+- Neue Version veröffentlichen: `VERSION` und `CFBundleShortVersionString` gleichzeitig erhöhen.

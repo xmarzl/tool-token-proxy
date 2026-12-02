@@ -44,7 +44,7 @@ url = AUTH + "?" + urllib.parse.urlencode({
     "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": SCOPE,
     "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
     "access_type": "offline", "prompt": "consent"})
-print("Browser öffnet sich. Mit breathworkspace@gmail.com anmelden und zustimmen.")
+print("Browser öffnet sich. Mit dem Google-Konto des Projekts anmelden und zustimmen.")
 print("Öffnet sich nichts, diese Adresse im Browser aufrufen:\n" + url)
 subprocess.run(["open", url], check=False)
 srv.serve_forever()

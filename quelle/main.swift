@@ -40,6 +40,7 @@ struct Konfig {
     var refs: [String: String] = [:]
     var freigabeMinuten = 10.0
     var freigabeGleitend = false
+    var updatePruefung = true
 
     /// Bei jeder Anfrage neu gelesen: Änderungen gelten ohne Neustart (außer Port).
     /// Nur root darf Datei und Ordner besitzen und schreiben. Kein Symlink. Sonst keine Config.
@@ -70,6 +71,7 @@ struct Konfig {
             }
         }
         if let p = j["port"] as? Int { k.port = p }
+        if let u = j["update_pruefung"] as? Bool { k.updatePruefung = u }
         if let r = j["refs"] as? [String: String] { k.refs = r }
         if let m = j["freigabe_minuten"] as? Double, m > 0 { k.freigabeMinuten = m }
         if let g = j["freigabe_gleitend"] as? Bool { k.freigabeGleitend = g }
@@ -628,7 +630,7 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
     case .gesperrt:
         return json(403, ["fehler": "\(app.name) gesperrt nach Ablehnung, \(Int(SPERRE_SEKUNDEN)) s warten"])
     }
-    if name == "_status" { return json(200, ["dienste": k.dienste.keys.sorted(), "anwendung": app.name]) }
+    if name == "_status" { return json(200, ["dienste": k.dienste.keys.sorted(), "anwendung": app.name, "version": VERSION_INSTALLIERT, "update": UPDATE.neueVersion ?? ""]) }
 
     let dienst = k.dienste[name]!
     let google = dienst.art == "google-oauth"
@@ -945,6 +947,60 @@ func iconsetSchreiben(_ ordner: String) {
     }
 }
 
+// MARK: - Update-Prüfung
+
+/// Liest die Datei VERSION im öffentlichen GitHub-Repo und vergleicht sie mit der eigenen Version.
+/// Sendet nichts außer der Anfrage selbst (IP-Adresse, User-Agent "Token-Proxy/<Version>"). Installiert nie selbst.
+/// Abschalten: "update_pruefung": false in der Config.
+let VERSION_URL = "https://raw.githubusercontent.com/xmarzl/tool-token-proxy/main/VERSION"
+let PROJEKT_URL = "https://github.com/xmarzl/tool-token-proxy"
+let VERSION_INSTALLIERT = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+
+func versionTeile(_ s: String) -> [Int]? {
+    let t = s.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+    guard !t.isEmpty, t.count <= 4, !t.contains(where: { $0 == nil }) else { return nil }
+    return t.map { $0! }
+}
+
+func versionNeuer(_ neu: String, als alt: String) -> Bool {
+    guard var a = versionTeile(neu), var b = versionTeile(alt) else { return false }
+    while a.count < b.count { a.append(0) }
+    while b.count < a.count { b.append(0) }
+    return a != b && !a.lexicographicallyPrecedes(b)
+}
+
+final class UpdatePruefung {
+    private let sperre = NSLock()
+    private var neu: String?
+    private(set) var zuletzt: Date?
+
+    var neueVersion: String? { sperre.lock(); defer { sperre.unlock() }; return neu }
+
+    func pruefen() {
+        guard (try? Konfig.laden().updatePruefung) ?? true else { return }
+        var req = URLRequest(url: URL(string: VERSION_URL)!, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.setValue("Token-Proxy/\(VERSION_INSTALLIERT)", forHTTPHeaderField: "User-Agent")
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieStorage = nil
+        cfg.urlCredentialStorage = nil
+        URLSession(configuration: cfg).dataTask(with: req) { data, antwort, fehler in
+            guard fehler == nil, (antwort as? HTTPURLResponse)?.statusCode == 200, let d = data, d.count <= 32,
+                  let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  versionTeile(s) != nil else {
+                log("Update-Prüfung: keine gültige Antwort")
+                return
+            }
+            self.sperre.lock()
+            self.neu = versionNeuer(s, als: VERSION_INSTALLIERT) ? s : nil
+            self.zuletzt = Date()
+            self.sperre.unlock()
+            log("Update-Prüfung: online \(s), installiert \(VERSION_INSTALLIERT)\(versionNeuer(s, als: VERSION_INSTALLIERT) ? " -> Update verfügbar" : "")")
+        }.resume()
+    }
+}
+
+let UPDATE = UpdatePruefung()
+
 // MARK: - Menüleiste
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -969,6 +1025,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         statusItem.menu = menu
         starten()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { UPDATE.pruefen() }
+        Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in UPDATE.pruefen() }
     }
 
     func starten() {
@@ -1024,6 +1082,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(knopf("Bitwarden sperren", #selector(tresorSperren)))
         menu.addItem(knopf("Log öffnen", #selector(logOeffnen)))
         menu.addItem(.separator())
+        if let neu = UPDATE.neueVersion {
+            menu.addItem(knopf("Update \(neu) verfügbar (installiert \(VERSION_INSTALLIERT)) …", #selector(updateSeite)))
+        } else {
+            menu.addItem(zeile("Version \(VERSION_INSTALLIERT)" + (UPDATE.zuletzt != nil ? " · aktuell" : "")))
+        }
+        menu.addItem(knopf("Nach Updates suchen", #selector(updateSuchen)))
+        menu.addItem(.separator())
         menu.addItem(knopf("Token-Proxy beenden", #selector(beenden), "q"))
     }
 
@@ -1038,6 +1103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let k = try? Konfig.laden() { _ = bwLaufen(k, ["lock"], stdin: nil, session: nil) }
         log("Bitwarden gesperrt über Menü")
     }
+
+    @objc func updateSeite() { NSWorkspace.shared.open(URL(string: PROJEKT_URL)!) }
+
+    @objc func updateSuchen() { UPDATE.pruefen() }
 
     @objc func logOeffnen() { NSWorkspace.shared.open(URL(fileURLWithPath: LOG_PFAD)) }
 

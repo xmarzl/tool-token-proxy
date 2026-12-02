@@ -54,7 +54,7 @@ if vorhanden: print("✅ Refresh-Token liegt schon im Eintrag: Google-Login wird
 if vorhanden:
     refresh = vorhanden
 else:
-    schritt(2, "Google-Login im Browser (breathworkspace@gmail.com)")
+    schritt(2, "Google-Login im Browser (Konto des Projekts)")
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(16)
