@@ -1,0 +1,1053 @@
+// Token-Proxy: Menüleisten-App, setzt API-Schlüssel aus Bitwarden ein.
+//
+// Skripte rufen http://127.0.0.1:8700/<dienst>/<pfad> ohne Schlüssel auf. Der Proxy erkennt die
+// aufrufende Anwendung (Claude-Session, App, launchd-Job) am Prozess hinter der TCP-Verbindung,
+// fragt beim ersten Zugriff per Touch ID und merkt sich die Freigabe `freigabe_minuten` lang
+// (Standard 10). Werte holt jede Anfrage frisch per `bw get`, danach verworfen.
+// Nur diese App spricht mit der Bitwarden-CLI. Das Master-Passwort fragt sie selbst ab.
+// Dienste stehen in config.json, nicht im Code.
+
+import AppKit
+import CoreText
+import Foundation
+import LocalAuthentication
+
+// MARK: - Einstellungen
+
+let HOST = "127.0.0.1"
+// Config und Programm gehören root. Der Benutzer (und damit Claude) kann beides nicht ändern.
+let CONFIG_PFAD = "/Library/Application Support/token-proxy/config.json"
+let LOG_PFAD = NSString(string: "~/Library/Logs/token-proxy.log").expandingTildeInPath
+let SPERRE_SEKUNDEN = 60.0   // nach Ablehnung kein neuer Dialog für dieselbe Anwendung
+let DIALOG_SEKUNDEN = 120.0  // Touch-ID-Dialog schließt danach als abgelehnt
+
+struct Dienst {
+    let basis: String
+    let art: String
+    let schluessel: [String]
+}
+
+let STRIP_REQ: Set<String> = ["host", "authorization", "private-token", "x-n8n-api-key", "content-length",
+                              "x-token-proxy-secret", "connection", "keep-alive", "proxy-connection", "te",
+                              "upgrade", "accept-encoding", "transfer-encoding", "expect"]
+let STRIP_RESP: Set<String> = ["transfer-encoding", "connection", "keep-alive", "content-length", "content-encoding"]
+
+struct Konfig {
+    var bw = "/opt/homebrew/bin/bw"
+    var dienste: [String: Dienst] = [:]
+    var sitzungMinuten = 30.0
+    var port = 8700
+    var refs: [String: String] = [:]
+    var freigabeMinuten = 10.0
+    var freigabeGleitend = false
+
+    /// Bei jeder Anfrage neu gelesen: Änderungen gelten ohne Neustart (außer Port).
+    /// Nur root darf Datei und Ordner besitzen und schreiben. Kein Symlink. Sonst keine Config.
+    static func geschuetzt() -> Bool {
+        var f = stat(), d = stat()
+        guard lstat(CONFIG_PFAD, &f) == 0, (f.st_mode & S_IFMT) == S_IFREG, f.st_uid == 0, (f.st_mode & 0o022) == 0,
+              lstat((CONFIG_PFAD as NSString).deletingLastPathComponent, &d) == 0, (d.st_mode & S_IFMT) == S_IFDIR,
+              d.st_uid == 0, (d.st_mode & 0o022) == 0 else { return false }
+        return true
+    }
+
+    static func laden() throws -> Konfig {
+        guard geschuetzt() else { throw CocoaError(.fileReadNoPermission) }
+        let daten = try Data(contentsOf: URL(fileURLWithPath: CONFIG_PFAD))
+        guard let j = try JSONSerialization.jsonObject(with: daten) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var k = Konfig()
+        if let s = j["bw"] as? String { k.bw = s }
+        if let m = j["sitzung_minuten"] as? Double, m > 0 { k.sitzungMinuten = m }
+        if let d = j["dienste"] as? [String: [String: Any]] {
+            for (n, v) in d where !n.hasPrefix("_") {
+                guard let b = v["basis"] as? String, b.hasPrefix("https://"),
+                      let a = v["art"] as? String, let sk = v["schluessel"] as? [String] else { continue }
+                let noetig = a == "basic" ? 2 : (a == "google-oauth" ? 3 : 1)
+                guard sk.count == noetig, a == "bearer" || a == "basic" || a == "google-oauth" || a.hasPrefix("header:") else { continue }
+                k.dienste[n] = Dienst(basis: b.hasSuffix("/") ? String(b.dropLast()) : b, art: a, schluessel: sk)
+            }
+        }
+        if let p = j["port"] as? Int { k.port = p }
+        if let r = j["refs"] as? [String: String] { k.refs = r }
+        if let m = j["freigabe_minuten"] as? Double, m > 0 { k.freigabeMinuten = m }
+        if let g = j["freigabe_gleitend"] as? Bool { k.freigabeGleitend = g }
+        if let e = ProcessInfo.processInfo.environment["TOKEN_PROXY_PORT"], let p = Int(e) { k.port = p }
+        return k
+    }
+}
+
+// MARK: - Log
+
+let logLock = NSLock()
+let zeitFormat: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    f.locale = Locale(identifier: "de_DE")
+    return f
+}()
+
+func log(_ text: String) {
+    logLock.lock()
+    defer { logLock.unlock() }
+    let zeile = Data("\(zeitFormat.string(from: Date())) \(text)\n".utf8)
+    if let h = FileHandle(forWritingAtPath: LOG_PFAD) {
+        h.seekToEndOfFile()
+        h.write(zeile)
+        try? h.close()
+    } else {
+        FileManager.default.createFile(atPath: LOG_PFAD, contents: zeile)
+    }
+}
+
+// MARK: - Anwendung hinter einer Verbindung
+
+struct Prozess {
+    let pid: Int32
+    let ppid: Int32
+    let start: String
+    let pfad: String
+    let argv: [String]
+    var name: String { (pfad as NSString).lastPathComponent }
+
+    static func lesen(_ pid: Int32) -> Prozess? {
+        var ppid: Int32 = 0, s: UInt64 = 0, us: UInt64 = 0, uid: UInt32 = 0
+        guard tp_proc_bsd(pid, &ppid, &s, &us, &uid) == 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: 4096)
+        let pfad = tp_proc_path(pid, &buf, Int32(buf.count)) == 0 ? String(cString: buf) : ""
+        var roh = [CChar](repeating: 0, count: 8192)
+        let n = tp_proc_args(pid, &roh, Int32(roh.count))
+        var argv: [String] = []
+        if n > 0 {
+            argv = roh[0..<Int(n)].split(separator: 0, omittingEmptySubsequences: false)
+                .map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+        }
+        return Prozess(pid: pid, ppid: ppid, start: "\(s).\(us)", pfad: pfad, argv: argv)
+    }
+}
+
+struct Anwendung {
+    let schluessel: String  // PID + Startzeit des Ankerprozesses
+    let name: String        // „Claude Code · personal/marcell“, „FancyBar“
+    let pid: Int32
+    let aufrufer: String    // „python3 notion_lib.py“
+}
+
+func arbeitsordner(_ pid: Int32) -> String {
+    var buf = [CChar](repeating: 0, count: 1100)
+    return tp_proc_cwd(pid, &buf, Int32(buf.count)) == 0 ? String(cString: buf) : ""
+}
+
+/// Programm + Skriptdatei, nie weitere Argumente (könnten Werte enthalten).
+func kurzbefehl(_ p: Prozess) -> String {
+    let programm = p.argv.first.map { ($0 as NSString).lastPathComponent } ?? p.name
+    let endungen = ["py", "js", "mjs", "ts", "sh", "rb", "pl", "swift"]
+    if let datei = p.argv.dropFirst().first(where: {
+        !$0.hasPrefix("-") && endungen.contains(($0 as NSString).pathExtension) && !$0.contains(" ")
+    }) {
+        return "\(programm) \((datei as NSString).lastPathComponent)"
+    }
+    return programm
+}
+
+func istClaude(_ p: Prozess) -> Bool {
+    if p.pfad.contains("/claude/versions/") || p.name == "claude" { return true }
+    return p.argv.first.map { ($0 as NSString).lastPathComponent.hasPrefix("claude") } ?? false
+}
+
+func bundlePfad(_ pfad: String) -> String? {
+    guard let r = pfad.range(of: ".app/") else { return nil }
+    return String(pfad[..<r.lowerBound]) + ".app"
+}
+
+/// Anker = nächste Claude-Session, sonst oberster Prozess eines App-Bundles, sonst oberster Prozess unter launchd.
+func anwendungFinden(_ clientPid: Int32) -> Anwendung? {
+    guard let client = Prozess.lesen(clientPid) else { return nil }
+    var kette = [client]
+    var p = client
+    while p.ppid > 1, kette.count < 64, let eltern = Prozess.lesen(p.ppid) {
+        kette.append(eltern)
+        p = eltern
+    }
+    let aufrufer = kurzbefehl(client)
+    if let c = kette.first(where: istClaude) {
+        let ordner = arbeitsordner(c.pid).split(separator: "/").suffix(2).joined(separator: "/")
+        return Anwendung(schluessel: "\(c.pid)-\(c.start)", name: "Claude Code · \(ordner)", pid: c.pid, aufrufer: aufrufer)
+    }
+    if let i = kette.firstIndex(where: { bundlePfad($0.pfad) != nil }), let b = bundlePfad(kette[i].pfad) {
+        var j = i
+        while j + 1 < kette.count, bundlePfad(kette[j + 1].pfad) == b { j += 1 }
+        let a = kette[j]
+        let name = (FileManager.default.displayName(atPath: b) as NSString).deletingPathExtension
+        return Anwendung(schluessel: "\(a.pid)-\(a.start)", name: name, pid: a.pid, aufrufer: aufrufer)
+    }
+    let a = kette[kette.count - 1]
+    return Anwendung(schluessel: "\(a.pid)-\(a.start)", name: kurzbefehl(a), pid: a.pid, aufrufer: aufrufer)
+}
+
+// MARK: - Freigaben per Touch ID
+
+enum Pruefung { case ok, abgelehnt, gesperrt }
+
+final class Freigaben {
+    struct Eintrag {
+        let app: Anwendung
+        var bis: Date
+        var dienste: Set<String>
+    }
+
+    private var aktiv: [String: Eintrag] = [:]
+    private var wartend: [String: [(Bool) -> Void]] = [:]
+    private var gesperrt: [String: Date] = [:]
+    private let lock = NSLock()
+    private let dialoge = DispatchQueue(label: "touch-id")  // ein Dialog zur Zeit
+    var geaendert: (() -> Void)?
+
+    /// Blockiert, bis die Anwendung freigegeben oder abgelehnt ist.
+    func pruefen(_ app: Anwendung, dienst: String, _ k: Konfig) -> Pruefung {
+        let jetzt = Date()
+        lock.lock()
+        aufraeumen(jetzt)
+        if var e = aktiv[app.schluessel] {
+            e.dienste.insert(dienst)
+            if k.freigabeGleitend { e.bis = jetzt.addingTimeInterval(k.freigabeMinuten * 60) }
+            aktiv[app.schluessel] = e
+            lock.unlock()
+            return .ok
+        }
+        if gesperrt[app.schluessel] != nil {
+            lock.unlock()
+            return .gesperrt
+        }
+        let sem = DispatchSemaphore(value: 0)
+        var ergebnis = false
+        let erster = wartend[app.schluessel] == nil
+        wartend[app.schluessel, default: []].append { ok in
+            ergebnis = ok
+            sem.signal()
+        }
+        lock.unlock()
+        if erster {
+            dialoge.async { self.dialog(app, dienst: dienst, minuten: k.freigabeMinuten) }
+        }
+        sem.wait()
+        return ergebnis ? .ok : .abgelehnt
+    }
+
+    private func dialog(_ app: Anwendung, dienst: String, minuten: Double) {
+        log("Touch ID angefragt: \(app.name) (PID \(app.pid), \(app.aufrufer), \(dienst))")
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "Ablehnen"
+        let grund = "\(app.name) für \(Int(minuten)) min freizugeben (\(app.aufrufer), \(dienst))"
+        let sem = DispatchSemaphore(value: 0)
+        let antwort = Kasten()
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: grund) { ok, fehler in
+            antwort.setzen(ok, fehler?.localizedDescription)
+            sem.signal()
+        }
+        var ok: Bool
+        var grundAblehnung: String
+        if sem.wait(timeout: .now() + DIALOG_SEKUNDEN) == .timedOut {
+            ctx.invalidate()
+            ok = false
+            grundAblehnung = "keine Antwort in \(Int(DIALOG_SEKUNDEN)) s"
+        } else {
+            (ok, grundAblehnung) = antwort.lesen()
+        }
+        let jetzt = Date()
+        lock.lock()
+        if ok {
+            aktiv[app.schluessel] = Eintrag(app: app, bis: jetzt.addingTimeInterval(minuten * 60), dienste: [dienst])
+        } else {
+            gesperrt[app.schluessel] = jetzt.addingTimeInterval(SPERRE_SEKUNDEN)
+        }
+        let liste = wartend.removeValue(forKey: app.schluessel) ?? []
+        lock.unlock()
+        log(ok ? "Freigabe: \(app.name) (PID \(app.pid)) für \(Int(minuten)) min"
+               : "abgelehnt: \(app.name) (PID \(app.pid)), \(grundAblehnung), \(Int(SPERRE_SEKUNDEN)) s gesperrt")
+        liste.forEach { $0(ok) }
+        DispatchQueue.main.async { self.geaendert?() }
+    }
+
+    func liste() -> [Eintrag] {
+        lock.lock()
+        defer { lock.unlock() }
+        aufraeumen(Date())
+        return aktiv.values.sorted { $0.bis < $1.bis }
+    }
+
+    func widerrufen(_ schluessel: String) {
+        lock.lock()
+        let e = aktiv.removeValue(forKey: schluessel)
+        lock.unlock()
+        if let e { log("widerrufen: \(e.app.name) (PID \(e.app.pid))") }
+    }
+
+    func alleWiderrufen() {
+        lock.lock()
+        let n = aktiv.count
+        aktiv.removeAll()
+        lock.unlock()
+        log("alle Freigaben widerrufen (\(n))")
+    }
+
+    private func aufraeumen(_ jetzt: Date) {
+        aktiv = aktiv.filter { $0.value.bis > jetzt }
+        gesperrt = gesperrt.filter { $0.value > jetzt }
+    }
+}
+
+final class Kasten {
+    private let lock = NSLock()
+    private var ok = false
+    private var text = "abgelehnt"
+    func setzen(_ o: Bool, _ t: String?) { lock.lock(); ok = o; text = t ?? "abgelehnt"; lock.unlock() }
+    func lesen() -> (Bool, String) { lock.lock(); defer { lock.unlock() }; return (ok, text) }
+}
+
+let FREIGABEN = Freigaben()
+
+// MARK: - Bitwarden
+
+enum ProxyFehler: Error {
+    case nichtEingerichtet(String)
+    case freigabeFehlt(String)
+    case anmeldung(String)
+    case refreshUngueltig
+}
+
+let bwLock = NSLock()  // eine Bitwarden-Abfrage zur Zeit
+
+/// Session-Key der Bitwarden-CLI. Nur im Speicher. Verfällt nach `sitzung_minuten` ohne Nutzung.
+final class BwSitzung {
+    private let lock = NSLock()
+    private var key: String?
+    private var zuletzt = Date.distantPast
+
+    func holen(_ minuten: Double) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if key != nil, Date().timeIntervalSince(zuletzt) > minuten * 60 { key = nil }
+        if key != nil { zuletzt = Date() }
+        return key
+    }
+
+    func setzen(_ k: String?) {
+        lock.lock()
+        key = k
+        zuletzt = Date()
+        lock.unlock()
+    }
+}
+
+let BWSITZUNG = BwSitzung()
+
+/// Startet bw mit minimaler Umgebung (keine geerbten Variablen). Rückgabe: Exit-Code, stdout, stderr (200 Zeichen).
+func bwLaufen(_ k: Konfig, _ args: [String], stdin: Data?, session: String?) -> (Int32, Data, String)? {
+    var argv: [UnsafeMutablePointer<CChar>?] = ([k.bw] + args).map { strdup($0) } + [nil]
+    defer { argv.forEach { free($0) } }
+    let h = ProcessInfo.processInfo.environment
+    var umg = ["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "BW_NOINTERACTION=true", "LANG=en_US.UTF-8"]
+    for n in ["HOME", "USER", "TMPDIR"] { if let v = h[n] { umg.append("\(n)=\(v)") } }
+    if let s = session { umg.append("BW_SESSION=\(s)") }
+    var envp: [UnsafeMutablePointer<CChar>?] = umg.map { strdup($0) } + [nil]
+    defer { envp.forEach { free($0) } }
+    var ein: Int32 = -1, aus: Int32 = -1, err: Int32 = -1
+    let pid = tp_spawn(k.bw, &argv, &envp, &ein, &aus, &err)
+    guard pid > 0 else { return nil }
+    let einH = FileHandle(fileDescriptor: ein, closeOnDealloc: true)
+    let ausH = FileHandle(fileDescriptor: aus, closeOnDealloc: true)
+    let errH = FileHandle(fileDescriptor: err, closeOnDealloc: true)
+    if let d = stdin { einH.write(d) }
+    try? einH.close()
+    let wecker = DispatchWorkItem { kill(pid, SIGTERM) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: wecker)
+    let daten = ausH.readDataToEndOfFile()
+    let fehler = String(decoding: errH.readDataToEndOfFile().prefix(200), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let code = tp_warten(pid)
+    wecker.cancel()
+    return (code, daten, fehler)
+}
+
+/// Fragt das Master-Passwort in einem eigenen Dialog. nil = abgebrochen oder keine Antwort in DIALOG_SEKUNDEN.
+func passwortFragen(wiederholung: Bool) -> String? {
+    var ergebnis: String?
+    let sem = DispatchSemaphore(value: 0)
+    DispatchQueue.main.async {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "Bitwarden entsperren"
+        a.informativeText = wiederholung ? "Master-Passwort falsch. Noch einmal." : "Master-Passwort für den Token-Proxy."
+        let feld = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        a.accessoryView = feld
+        a.addButton(withTitle: "Entsperren")
+        a.addButton(withTitle: "Abbrechen")
+        a.window.initialFirstResponder = feld
+        let wecker = DispatchWorkItem { NSApp.abortModal() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + DIALOG_SEKUNDEN, execute: wecker)
+        let r = a.runModal()
+        wecker.cancel()
+        a.window.orderOut(nil)
+        if r == .alertFirstButtonReturn, !feld.stringValue.isEmpty { ergebnis = feld.stringValue }
+        feld.stringValue = ""
+        sem.signal()
+    }
+    sem.wait()
+    return ergebnis
+}
+
+/// Entsperrt Bitwarden. Das Master-Passwort geht nur über stdin an bw: nie argv, nie Umgebung, nie Datei.
+func entsperren(_ k: Konfig) throws -> String {
+    for versuch in 0..<3 {
+        guard var pw = passwortFragen(wiederholung: versuch > 0) else {
+            throw ProxyFehler.freigabeFehlt("Entsperren abgebrochen")
+        }
+        var eingabe = Data((pw + "\n").utf8)
+        pw = ""
+        defer { eingabe.resetBytes(in: 0..<eingabe.count) }
+        guard let (code, aus, fehler) = bwLaufen(k, ["unlock", "--passwordfile", "/dev/stdin", "--raw"],
+                                                 stdin: eingabe, session: nil) else {
+            throw ProxyFehler.freigabeFehlt("bw startet nicht: \(k.bw)")
+        }
+        if code == 0 {
+            let key = String(decoding: aus, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty {
+                BWSITZUNG.setzen(key)
+                log("Bitwarden entsperrt")
+                return key
+            }
+        }
+        let f = fehler.lowercased()
+        if f.contains("not logged in") {
+            throw ProxyFehler.freigabeFehlt("bw nicht angemeldet: im Terminal bw login ausführen")
+        }
+        if f.contains("invalid master password") { continue }
+        throw ProxyFehler.freigabeFehlt("bw unlock Exit \(code): \(fehler)")
+    }
+    throw ProxyFehler.freigabeFehlt("Master-Passwort dreimal falsch")
+}
+
+/// Verweis: `bw://<Eintrag>/<Feld>`, Feld = password, username, notes, uri oder totp.
+func wertHolen(_ name: String, _ ref: String, _ k: Konfig) throws -> String {
+    let teile = ref.dropFirst(5).split(separator: "/", maxSplits: 1).map(String.init)
+    guard ref.hasPrefix("bw://"), teile.count == 2, !teile[0].isEmpty,
+          ["password", "username", "notes", "uri", "totp"].contains(teile[1]) else {
+        throw ProxyFehler.nichtEingerichtet("\(name) (Verweis ungültig, Aufbau bw://<Eintrag>/<Feld>)")
+    }
+    var synchronisiert = false
+    for _ in 0..<4 {
+        let sitzung = try BWSITZUNG.holen(k.sitzungMinuten) ?? entsperren(k)
+        guard let (code, aus, fehler) = bwLaufen(k, ["get", teile[1], teile[0]], stdin: nil, session: sitzung) else {
+            throw ProxyFehler.freigabeFehlt("bw startet nicht: \(k.bw)")
+        }
+        if code == 0 {
+            let wert = String(decoding: aus, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if wert.isEmpty { throw ProxyFehler.nichtEingerichtet("\(name) (Feld leer)") }
+            return wert
+        }
+        let f = fehler.lowercased()
+        if f.contains("locked") || f.contains("session key") || f.contains("not logged in") {
+            BWSITZUNG.setzen(nil)
+            continue
+        }
+        if f.contains("not found"), !synchronisiert {
+            synchronisiert = true
+            _ = bwLaufen(k, ["sync"], stdin: nil, session: sitzung)
+            continue
+        }
+        if f.contains("not found") { throw ProxyFehler.nichtEingerichtet("\(name) (Eintrag nicht gefunden)") }
+        if f.contains("more than one result") { throw ProxyFehler.nichtEingerichtet("\(name) (Eintragsname nicht eindeutig)") }
+        throw ProxyFehler.freigabeFehlt("bw get Exit \(code): \(fehler)")
+    }
+    throw ProxyFehler.freigabeFehlt("Bitwarden gesperrt")
+}
+
+/// Holt nur die Werte dieses Aufrufs frisch aus Bitwarden und behält nichts (außer dem Session-Key im Speicher).
+func werteHolen(_ namen: [String], _ k: Konfig) throws -> [String] {
+    let fehlt = namen.filter { (k.refs[$0] ?? "").isEmpty }
+    if !fehlt.isEmpty { throw ProxyFehler.nichtEingerichtet(fehlt.joined(separator: ", ")) }
+    let start = Date()
+    bwLock.lock()
+    defer { bwLock.unlock() }
+    let werte = try namen.map { try wertHolen($0, k.refs[$0]!, k) }
+    log("Bitwarden: \(werte.count) Wert(e) in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+    return werte
+}
+
+// MARK: - Weiterleitung
+
+final class OhneRedirect: NSObject, URLSessionTaskDelegate {
+    /// Redirects nicht folgen: sonst ginge der Schlüssel an den neuen Host.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+let SITZUNG: URLSession = {
+    let c = URLSessionConfiguration.ephemeral
+    c.httpCookieStorage = nil
+    c.httpShouldSetCookies = false
+    c.urlCache = nil
+    c.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    c.timeoutIntervalForRequest = 120
+    return URLSession(configuration: c, delegate: OhneRedirect(), delegateQueue: nil)
+}()
+
+func http(_ req: URLRequest) throws -> (Int, [(String, String)], Data) {
+    let sem = DispatchSemaphore(value: 0)
+    var ergebnis: Result<(Int, [(String, String)], Data), Error> = .failure(URLError(.unknown))
+    SITZUNG.dataTask(with: req) { daten, antwort, fehler in
+        if let h = antwort as? HTTPURLResponse {
+            let kopf = h.allHeaderFields.compactMap { (k, v) -> (String, String)? in
+                guard let k = k as? String else { return nil }
+                return (k, "\(v)")
+            }
+            ergebnis = .success((h.statusCode, kopf, daten ?? Data()))
+        } else {
+            ergebnis = .failure(fehler ?? URLError(.badServerResponse))
+        }
+        sem.signal()
+    }.resume()
+    sem.wait()
+    return try ergebnis.get()
+}
+
+func formKodieren(_ felder: [(String, String)]) -> Data {
+    var erlaubt = CharacterSet.alphanumerics
+    erlaubt.insert(charactersIn: "-._~")
+    let s = felder.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: erlaubt) ?? "")" }
+        .joined(separator: "&")
+    return Data(s.utf8)
+}
+
+// MARK: - Google OAuth (Art "google-oauth")
+
+/// Feste Adresse, nicht aus der Config: der Refresh-Token geht nur dorthin.
+let GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+/// Access-Token je Dienst. Nur im Speicher, nie auf der Platte. Kein Timer, keine Ablaufzeit:
+/// abgelaufen heißt 401 von Google, dann erneuern und einmal wiederholen.
+final class ZugriffsTokenSpeicher {
+    private var token: [String: String] = [:]
+    private let sperre = NSLock()
+    func holen(_ name: String) -> String? { sperre.lock(); defer { sperre.unlock() }; return token[name] }
+    func setzen(_ name: String, _ wert: String?) { sperre.lock(); defer { sperre.unlock() }; token[name] = wert }
+}
+let TOKENSPEICHER = ZugriffsTokenSpeicher()
+
+/// Schlüssel in der Reihenfolge: client_id, client_secret, refresh_token (frisch aus Bitwarden).
+func googleTokenErneuern(_ name: String, _ dienst: Dienst, _ k: Konfig) throws -> String {
+    var w = try werteHolen(dienst.schluessel, k)
+    defer { w = [] }
+    var req = URLRequest(url: URL(string: GOOGLE_TOKEN_URL)!, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                         timeoutInterval: 30)
+    req.httpMethod = "POST"
+    req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+    req.httpBody = formKodieren([("client_id", w[0]), ("client_secret", w[1]),
+                                 ("refresh_token", w[2]), ("grant_type", "refresh_token")])
+    let (status, _, body) = try http(req)
+    let j = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+    if status == 200, let t = j["access_token"] as? String, !t.isEmpty {
+        TOKENSPEICHER.setzen(name, t)
+        log("\(name): Access-Token erneuert")
+        return t
+    }
+    let fehler = (j["error"] as? String) ?? "HTTP \(status)"
+    log("\(name): Token-Erneuerung fehlgeschlagen (\(fehler))")
+    TOKENSPEICHER.setzen(name, nil)
+    if fehler == "invalid_grant" { throw ProxyFehler.refreshUngueltig }
+    throw ProxyFehler.anmeldung("google-oauth: \(fehler)")
+}
+
+func anmeldung(_ art: String, _ w: [String]) throws -> [(String, String)] {
+    switch art {
+    case "bearer": return [("Authorization", "Bearer \(w[0])")]
+    case "basic": return [("Authorization", "Basic " + Data("\(w[0]):\(w[1])".utf8).base64EncodedString())]
+    default:
+        if art.hasPrefix("header:") { return [(String(art.dropFirst(7)), w[0])] }
+        throw ProxyFehler.anmeldung(art)
+    }
+}
+
+/// Entfernt die Werte aus der Antwort, falls ein Dienst sie zurückspiegelt.
+func scrub(_ d: Data, _ werte: [String]) -> Data {
+    var aus = d
+    let ersatz = Data("<Bitwarden>".utf8)
+    for w in werte where w.utf8.count >= 6 {
+        let muster = Data(w.utf8)
+        while let r = aus.range(of: muster) { aus.replaceSubrange(r, with: ersatz) }
+    }
+    return aus
+}
+
+struct Antwort {
+    var status: Int
+    var kopf: [(String, String)]
+    var body: Data
+}
+
+func json(_ status: Int, _ obj: [String: Any]) -> Antwort {
+    let body = (try? JSONSerialization.data(withJSONObject: obj, options: [.withoutEscapingSlashes])) ?? Data()
+    return Antwort(status: status, kopf: [("Content-Type", "application/json; charset=utf-8")], body: body)
+}
+
+func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data,
+             peerPort: Int, eigenerPort: Int) -> Antwort {
+    func h(_ n: String) -> String? { kopf.first { $0.0.lowercased() == n }?.1 }
+    // Nur lokale Skripte: Browser-Anfragen (Origin) und fremde Host-Header abweisen.
+    let host = (h("host") ?? "").split(separator: ":").first.map(String.init) ?? ""
+    if h("origin") != nil || h("sec-fetch-mode") != nil || !["127.0.0.1", "localhost"].contains(host) {
+        return json(403, ["fehler": "nur lokale Skripte"])
+    }
+    let k: Konfig
+    do { k = try Konfig.laden() } catch { return json(503, ["fehler": "Config fehlt, ungültig oder nicht root-geschützt: \(CONFIG_PFAD)"]) }
+
+    let pfadUndQuery = ziel.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+    let pfad = String(pfadUndQuery[0]).drop { $0 == "/" }
+    let query = pfadUndQuery.count > 1 ? String(pfadUndQuery[1]) : ""
+    let teile = pfad.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+    let name = teile.first.map(String.init) ?? ""
+    let rest = teile.count > 1 ? String(teile[1]) : ""
+    if name != "_status" && k.dienste[name] == nil {
+        return json(404, ["fehler": "unbekannter Dienst: \(name)", "dienste": k.dienste.keys.sorted()])
+    }
+
+    let pid = tp_peer_pid(Int32(peerPort), Int32(eigenerPort), getpid())
+    guard pid > 0, let app = anwendungFinden(pid) else {
+        log("\(methode) \(name) -> 403 (Anwendung nicht erkennbar, Port \(peerPort))")
+        return json(403, ["fehler": "Anwendung nicht erkennbar"])
+    }
+    switch FREIGABEN.pruefen(app, dienst: name, k) {
+    case .ok: break
+    case .abgelehnt:
+        return json(403, ["fehler": "Touch ID abgelehnt: \(app.name)"])
+    case .gesperrt:
+        return json(403, ["fehler": "\(app.name) gesperrt nach Ablehnung, \(Int(SPERRE_SEKUNDEN)) s warten"])
+    }
+    if name == "_status" { return json(200, ["dienste": k.dienste.keys.sorted(), "anwendung": app.name]) }
+
+    let dienst = k.dienste[name]!
+    let google = dienst.art == "google-oauth"
+    var werte: [String] = []
+    var auth: [(String, String)] = []
+    do {
+        if google {
+            let t = try TOKENSPEICHER.holen(name) ?? googleTokenErneuern(name, dienst, k)
+            auth = [("Authorization", "Bearer \(t)")]
+        } else {
+            werte = try werteHolen(dienst.schluessel, k)
+            auth = try anmeldung(dienst.art, werte)
+        }
+    } catch ProxyFehler.refreshUngueltig {
+        return json(503, ["fehler": "\(name): Refresh-Token ungültig oder widerrufen. Neu anmelden, Token in Bitwarden ersetzen."])
+    } catch ProxyFehler.nichtEingerichtet(let fehlt) {
+        return json(503, ["fehler": "\(name) nicht eingerichtet, Verweis fehlt in \(CONFIG_PFAD): \(fehlt)"])
+    } catch ProxyFehler.freigabeFehlt(let grund) {
+        log("\(name): Bitwarden nicht verfügbar (\(grund))")
+        return json(503, ["fehler": "Bitwarden gesperrt, nicht angemeldet oder Entsperren abgebrochen"])
+    } catch {
+        log("\(name) Anmeldung fehlgeschlagen: \(error)")
+        return json(502, ["fehler": "Anmeldung bei \(name) fehlgeschlagen"])
+    }
+
+    guard let url = URL(string: "\(dienst.basis)/\(rest)" + (query.isEmpty ? "" : "?\(query)")) else {
+        return json(400, ["fehler": "ungültiger Pfad"])
+    }
+    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 120)
+    req.httpMethod = methode
+    for (kk, v) in kopf where !STRIP_REQ.contains(kk.lowercased()) { req.addValue(v, forHTTPHeaderField: kk) }
+    for (kk, v) in auth { req.setValue(v, forHTTPHeaderField: kk) }
+    if !body.isEmpty { req.httpBody = body }
+    func geheimliste() -> [String] {
+        werte + auth.map { $0.1 } + auth.compactMap { $0.1.split(separator: " ", maxSplits: 1).last.map(String.init) }
+    }
+    do {
+        var (status, rkopf, rbody) = try http(req)
+        if google && status == 401 {
+            // Access-Token abgelaufen: erneuern, genau einmal wiederholen.
+            TOKENSPEICHER.setzen(name, nil)
+            let t = try googleTokenErneuern(name, dienst, k)
+            auth = [("Authorization", "Bearer \(t)")]
+            req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+            (status, rkopf, rbody) = try http(req)
+        }
+        let geheim = geheimliste()
+        werte = []
+        auth = []
+        log("\(methode) \(name)/\(rest.prefix(80)) -> \(status) (\(app.name))")
+        let gefiltert = rkopf.filter { !STRIP_RESP.contains($0.0.lowercased()) }
+        return Antwort(status: status, kopf: gefiltert, body: scrub(rbody, geheim))
+    } catch ProxyFehler.refreshUngueltig {
+        return json(503, ["fehler": "\(name): Refresh-Token ungültig oder widerrufen. Neu anmelden, Token in Bitwarden ersetzen."])
+    } catch ProxyFehler.freigabeFehlt(let grund) {
+        log("\(name): Bitwarden nicht verfügbar (\(grund))")
+        return json(503, ["fehler": "Bitwarden gesperrt, nicht angemeldet oder Entsperren abgebrochen"])
+    } catch {
+        log("\(methode) \(name)/\(rest.prefix(80)) -> Fehler \((error as NSError).code)")
+        return json(502, ["fehler": "\(name) nicht erreichbar: \((error as NSError).localizedDescription)"])
+    }
+}
+
+// MARK: - HTTP-Server
+
+let GRUND: [Int: String] = [200: "OK", 201: "Created", 204: "No Content", 207: "Multi-Status", 301: "Moved Permanently",
+                            302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized",
+                            403: "Forbidden", 404: "Not Found", 409: "Conflict", 422: "Unprocessable Entity",
+                            429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
+                            503: "Service Unavailable"]
+
+final class Verbindung {
+    let fd: Int32
+    let peerPort: Int
+    let eigenerPort: Int
+    var puffer = Data()
+
+    init(fd: Int32, peerPort: Int, eigenerPort: Int) {
+        self.fd = fd
+        self.peerPort = peerPort
+        self.eigenerPort = eigenerPort
+    }
+
+    private func lesen() -> Data? {
+        var buf = [UInt8](repeating: 0, count: 65536)
+        let n = read(fd, &buf, buf.count)
+        return n > 0 ? Data(buf[0..<n]) : nil
+    }
+
+    private func bis(_ trenner: String, max: Int) -> Data? {
+        let t = Data(trenner.utf8)
+        while puffer.range(of: t) == nil {
+            if puffer.count > max { return nil }
+            guard let d = lesen() else { return nil }
+            puffer.append(d)
+        }
+        let r = puffer.range(of: t)!
+        let teil = Data(puffer[puffer.startIndex..<r.lowerBound])
+        puffer = Data(puffer[r.upperBound...])
+        return teil
+    }
+
+    private func genau(_ n: Int) -> Data? {
+        while puffer.count < n {
+            guard let d = lesen() else { return nil }
+            puffer.append(d)
+        }
+        let teil = Data(puffer.prefix(n))
+        puffer = Data(puffer.dropFirst(n))
+        return teil
+    }
+
+    private func chunked() -> Data? {
+        var body = Data()
+        while true {
+            guard let z = bis("\r\n", max: 1024) else { return nil }
+            let groesse = String(decoding: z, as: UTF8.self).split(separator: ";").first ?? ""
+            guard let n = Int(groesse.trimmingCharacters(in: .whitespaces), radix: 16) else { return nil }
+            if n == 0 {
+                while let t = bis("\r\n", max: 8192), !t.isEmpty {}
+                return body
+            }
+            guard let d = genau(n) else { return nil }
+            body.append(d)
+            _ = bis("\r\n", max: 16)
+        }
+    }
+
+    private func schreiben(_ d: Data) {
+        d.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+            var off = 0
+            while off < d.count {
+                let n = write(fd, p.baseAddress! + off, d.count - off)
+                if n <= 0 { break }
+                off += n
+            }
+        }
+    }
+
+    func bearbeiten() {
+        defer { close(fd) }
+        var an: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &an, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 60, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        guard let kopfDaten = bis("\r\n\r\n", max: 65536) else { return }
+        var zeilen = String(decoding: kopfDaten, as: UTF8.self).components(separatedBy: "\r\n")
+        let start = zeilen.removeFirst().split(separator: " ")
+        var kopf: [(String, String)] = []
+        for z in zeilen {
+            guard let i = z.firstIndex(of: ":") else { continue }
+            kopf.append((String(z[..<i]).trimmingCharacters(in: .whitespaces),
+                         String(z[z.index(after: i)...]).trimmingCharacters(in: .whitespaces)))
+        }
+        guard start.count >= 2 else { return antworten(json(400, ["fehler": "ungültige Anfrage"]), "GET") }
+        let methode = String(start[0]), ziel = String(start[1])
+        func h(_ n: String) -> String? { kopf.first { $0.0.lowercased() == n }?.1 }
+
+        if h("expect")?.lowercased() == "100-continue" { schreiben(Data("HTTP/1.1 100 Continue\r\n\r\n".utf8)) }
+        var body = Data()
+        if h("transfer-encoding")?.lowercased().contains("chunked") == true {
+            guard let b = chunked() else { return }
+            body = b
+        } else if let l = Int(h("content-length") ?? ""), l > 0 {
+            guard let b = genau(l) else { return }
+            body = b
+        }
+        let a = anfrage(methode: methode, ziel: ziel, kopf: kopf, body: body, peerPort: peerPort, eigenerPort: eigenerPort)
+        antworten(a, methode)
+    }
+
+    private func antworten(_ a: Antwort, _ methode: String) {
+        var s = "HTTP/1.1 \(a.status) \(GRUND[a.status] ?? "Status")\r\n"
+        for (k, v) in a.kopf {
+            let wert = v.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+            s += "\(k): \(wert)\r\n"
+        }
+        s += "Content-Length: \(a.body.count)\r\nConnection: close\r\n\r\n"
+        var d = Data(s.utf8)
+        if methode != "HEAD" { d.append(a.body) }
+        schreiben(d)
+    }
+}
+
+final class Server {
+    let fd: Int32
+    let port: Int
+
+    init(port: Int) throws {
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        guard s >= 0 else { throw POSIXError(.EIO) }
+        var an: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &an, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr.s_addr = inet_addr(HOST)
+        let r = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard r == 0, listen(s, 128) == 0 else {
+            let e = errno
+            close(s)
+            throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EADDRINUSE)
+        }
+        fd = s
+        self.port = port
+    }
+
+    func laufen() {
+        let fd = self.fd, port = self.port
+        let t = Thread {
+            while true {
+                var addr = sockaddr_in()
+                var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let c = withUnsafeMutablePointer(to: &addr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(fd, $0, &len) }
+                }
+                if c < 0 {
+                    if errno != EINTR { usleep(100_000) }
+                    continue
+                }
+                let peer = Int(UInt16(bigEndian: addr.sin_port))
+                let arbeiter = Thread { Verbindung(fd: c, peerPort: peer, eigenerPort: port).bearbeiten() }
+                arbeiter.stackSize = 1 << 20
+                arbeiter.start()
+            }
+        }
+        t.start()
+    }
+}
+
+// MARK: - Icon: P und X, leicht überlappend
+
+func glyphPfad(_ zeichen: String, _ font: CTFont) -> CGPath {
+    var chars = Array(zeichen.utf16)
+    var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+    CTFontGetGlyphsForCharacters(font, &chars, &glyphs, chars.count)
+    return CTFontCreatePathForGlyph(font, glyphs[0], nil) ?? CGMutablePath()
+}
+
+/// Zeichnet P und X ineinander. `luecke` nil = Kontur um das X ausstanzen (Template), sonst in dieser Farbe.
+func pxZeichnen(_ ctx: CGContext, _ rect: CGRect, p farbeP: CGColor, x farbeX: CGColor, luecke: CGColor?) {
+    let groesse = rect.height / 0.72
+    let font = NSFont.systemFont(ofSize: groesse, weight: .heavy) as CTFont
+    let p = glyphPfad("P", font), x = glyphPfad("X", font)
+    let bp = p.boundingBoxOfPath, bx = x.boundingBoxOfPath
+    let ueberlappung = bx.width * 0.32
+    let breite = bp.width + bx.width - ueberlappung
+    let hoehe = max(bp.height, bx.height)
+    let ox = rect.midX - breite / 2, oy = rect.midY - hoehe / 2
+    var tp = CGAffineTransform(translationX: ox - bp.minX, y: oy - bp.minY)
+    var tx = CGAffineTransform(translationX: ox + bp.width - ueberlappung - bx.minX, y: oy - bx.minY)
+    let pp = p.copy(using: &tp)!, xp = x.copy(using: &tx)!
+
+    ctx.saveGState()
+    ctx.addPath(pp)
+    ctx.setFillColor(farbeP)
+    ctx.fillPath()
+    ctx.addPath(xp)
+    ctx.setLineWidth(groesse * 0.10)
+    ctx.setLineJoin(.round)
+    if let l = luecke { ctx.setStrokeColor(l) } else { ctx.setBlendMode(.clear) }
+    ctx.strokePath()
+    ctx.setBlendMode(.normal)
+    ctx.addPath(xp)
+    ctx.setFillColor(farbeX)
+    ctx.fillPath()
+    ctx.restoreGState()
+}
+
+func menueIcon() -> NSImage {
+    let bild = NSImage(size: NSSize(width: 24, height: 18), flipped: false) { r in
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+        let schwarz = NSColor.black.cgColor
+        pxZeichnen(ctx, r.insetBy(dx: 1, dy: 3), p: schwarz, x: schwarz, luecke: nil)
+        return true
+    }
+    bild.isTemplate = true
+    return bild
+}
+
+func iconsetSchreiben(_ ordner: String) {
+    try? FileManager.default.createDirectory(atPath: ordner, withIntermediateDirectories: true)
+    let groessen = [("16x16", 16), ("16x16@2x", 32), ("32x32", 32), ("32x32@2x", 64), ("128x128", 128),
+                    ("128x128@2x", 256), ("256x256", 256), ("256x256@2x", 512), ("512x512", 512), ("512x512@2x", 1024)]
+    let grund = CGColor(srgbRed: 0.11, green: 0.15, blue: 0.21, alpha: 1)
+    let weiss = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    let akzent = CGColor(srgbRed: 0.33, green: 0.85, blue: 0.62, alpha: 1)
+    for (name, px) in groessen {
+        let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let s = CGFloat(px)
+        let flaeche = CGRect(x: s * 0.1, y: s * 0.1, width: s * 0.8, height: s * 0.8)
+        ctx.addPath(CGPath(roundedRect: flaeche, cornerWidth: s * 0.18, cornerHeight: s * 0.18, transform: nil))
+        ctx.setFillColor(grund)
+        ctx.fillPath()
+        pxZeichnen(ctx, flaeche.insetBy(dx: s * 0.12, dy: s * 0.22), p: weiss, x: akzent, luecke: grund)
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        try? rep.representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: "\(ordner)/icon_\(name).png"))
+    }
+}
+
+// MARK: - Menüleiste
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    var statusItem: NSStatusItem!
+    var server: Server?
+    var portFehler: String?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["TOKEN_PROXY_PORT"] == nil, let id = Bundle.main.bundleIdentifier {
+            let andere = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .filter { $0.processIdentifier != getpid() }
+            if let a = andere.first {
+                log("läuft schon (PID \(a.processIdentifier)), zweite Instanz beendet")
+                exit(0)
+            }
+        }
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.image = menueIcon()
+        statusItem.button?.toolTip = "Token-Proxy"
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        statusItem.menu = menu
+        starten()
+    }
+
+    func starten() {
+        let port = (try? Konfig.laden().port) ?? 8700
+        do {
+            let s = try Server(port: port)
+            s.laufen()
+            server = s
+            portFehler = nil
+            log("läuft auf http://\(HOST):\(port) (\(Bundle.main.bundlePath), PID \(getpid()))")
+        } catch {
+            if portFehler == nil { log("Port \(port) belegt, neuer Versuch alle 5 s") }
+            portFehler = "Port \(port) belegt"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.starten() }
+        }
+        statusItem.button?.appearsDisabled = server == nil
+    }
+
+    private func zeile(_ titel: String) -> NSMenuItem {
+        let item = NSMenuItem(title: titel, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    private func knopf(_ titel: String, _ aktion: Selector, _ taste: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: titel, action: aktion, keyEquivalent: taste)
+        item.target = self
+        return item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(zeile(portFehler ?? "Token-Proxy · \(HOST):\(server?.port ?? 0)"))
+        menu.addItem(.separator())
+        let liste = FREIGABEN.liste()
+        if liste.isEmpty { menu.addItem(zeile("Keine Freigaben")) }
+        for e in liste {
+            let rest = max(1, Int((e.bis.timeIntervalSinceNow / 60).rounded(.up)))
+            let item = NSMenuItem(title: "\(e.app.name) · noch \(rest) min", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            sub.autoenablesItems = false
+            sub.addItem(zeile("PID \(e.app.pid) · \(e.dienste.sorted().joined(separator: ", "))"))
+            let w = knopf("Widerrufen", #selector(widerrufen(_:)))
+            w.representedObject = e.app.schluessel
+            sub.addItem(w)
+            item.submenu = sub
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let alle = knopf("Alle Freigaben widerrufen", #selector(alleWiderrufen))
+        alle.isEnabled = !liste.isEmpty
+        menu.addItem(alle)
+        menu.addItem(knopf("Bitwarden sperren", #selector(tresorSperren)))
+        menu.addItem(knopf("Log öffnen", #selector(logOeffnen)))
+        menu.addItem(.separator())
+        menu.addItem(knopf("Token-Proxy beenden", #selector(beenden), "q"))
+    }
+
+    @objc func widerrufen(_ sender: NSMenuItem) {
+        if let s = sender.representedObject as? String { FREIGABEN.widerrufen(s) }
+    }
+
+    @objc func alleWiderrufen() { FREIGABEN.alleWiderrufen() }
+
+    @objc func tresorSperren() {
+        BWSITZUNG.setzen(nil)
+        if let k = try? Konfig.laden() { _ = bwLaufen(k, ["lock"], stdin: nil, session: nil) }
+        log("Bitwarden gesperrt über Menü")
+    }
+
+    @objc func logOeffnen() { NSWorkspace.shared.open(URL(fileURLWithPath: LOG_PFAD)) }
+
+    @objc func beenden() {
+        log("beendet über Menü")
+        if let k = try? Konfig.laden(), BWSITZUNG.holen(k.sitzungMinuten) != nil { _ = bwLaufen(k, ["lock"], stdin: nil, session: nil) }
+        NSApp.terminate(nil)
+    }
+}
+
+// MARK: - Start
+
+let argumente = CommandLine.arguments
+if argumente.count == 3, argumente[1] == "--iconset" {
+    iconsetSchreiben(argumente[2])
+    exit(0)
+}
+signal(SIGPIPE, SIG_IGN)
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
