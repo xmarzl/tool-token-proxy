@@ -2,7 +2,7 @@
 
 ## Was es ist
 - Menüleisten-App für macOS (Swift), Adresse 127.0.0.1:8700.
-- Setzt API-Schlüssel aus Bitwarden in Anfragen ein.
+- Setzt API-Schlüssel aus Bitwarden oder 1Password in Anfragen ein.
 - Freigabe je Anwendung per Touch ID.
 
 ## Aufbau

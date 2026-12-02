@@ -1,9 +1,10 @@
-// Token-Proxy: Menüleisten-App, setzt API-Schlüssel aus Bitwarden ein.
+// Token-Proxy: Menüleisten-App, setzt API-Schlüssel aus Bitwarden oder 1Password ein.
 //
 // Skripte rufen http://127.0.0.1:8700/<dienst>/<pfad> ohne Schlüssel auf. Der Proxy erkennt die
 // aufrufende Anwendung (Claude-Session, App, launchd-Job) am Prozess hinter der TCP-Verbindung,
 // fragt beim ersten Zugriff per Touch ID und merkt sich die Freigabe `freigabe_minuten` lang
-// (Standard 10). Werte holt jede Anfrage frisch per `bw get`, danach verworfen.
+// (Standard 10). Werte holt jede Anfrage frisch per `bw get` (Verweis bw://) oder
+// `op inject` (Verweis op://, Add-on 1Password), danach verworfen.
 // Nur diese App spricht mit der Bitwarden-CLI. Das Master-Passwort fragt sie selbst ab.
 // Dienste stehen in config.json, nicht im Code.
 
@@ -34,6 +35,7 @@ let STRIP_RESP: Set<String> = ["transfer-encoding", "connection", "keep-alive", 
 
 struct Konfig {
     var bw = "/opt/homebrew/bin/bw"
+    var op = "/opt/homebrew/bin/op"
     var dienste: [String: Dienst] = [:]
     var sitzungMinuten = 30.0
     var port = 8700
@@ -60,13 +62,14 @@ struct Konfig {
         }
         var k = Konfig()
         if let s = j["bw"] as? String { k.bw = s }
+        if let s = j["op"] as? String { k.op = s }
         if let m = j["sitzung_minuten"] as? Double, m > 0 { k.sitzungMinuten = m }
         if let d = j["dienste"] as? [String: [String: Any]] {
             for (n, v) in d where !n.hasPrefix("_") {
                 guard let b = v["basis"] as? String, b.hasPrefix("https://"),
                       let a = v["art"] as? String, let sk = v["schluessel"] as? [String] else { continue }
-                let noetig = a == "basic" ? 2 : (a == "google-oauth" ? 3 : 1)
-                guard sk.count == noetig, a == "bearer" || a == "basic" || a == "google-oauth" || a.hasPrefix("header:") || a.hasPrefix("query:") else { continue }
+                let noetig = (a == "basic" || a == "helpscout") ? 2 : (a == "google-oauth" ? 3 : 1)
+                guard sk.count == noetig, a == "bearer" || a == "basic" || a == "google-oauth" || a == "helpscout" || a.hasPrefix("header:") || a.hasPrefix("query:") else { continue }
                 k.dienste[n] = Dienst(basis: b.hasSuffix("/") ? String(b.dropLast()) : b, art: a, schluessel: sk)
             }
         }
@@ -466,15 +469,55 @@ func wertHolen(_ name: String, _ ref: String, _ k: Konfig) throws -> String {
     throw ProxyFehler.freigabeFehlt("Bitwarden gesperrt")
 }
 
-/// Holt nur die Werte dieses Aufrufs frisch aus Bitwarden und behält nichts (außer dem Session-Key im Speicher).
+// MARK: - 1Password (Add-on)
+
+/// Holt alle op://-Verweise einer Anfrage mit einem `op inject`. Freigabe per Touch ID in 1Password.
+/// op startet eigenverantwortlich (tp_spawn, disclaim): sonst rechnet macOS den Zugriff von op
+/// auf den 1Password-Ordner dieser App zu und verweigert ihn ohne Dialog.
+func opHolen(_ namen: [String], _ k: Konfig) throws -> [String: String] {
+    let vorlage = namen.map { "\($0)\t{{ \(k.refs[$0]!) }}\n" }.joined()
+    var argv: [UnsafeMutablePointer<CChar>?] = [strdup(k.op), strdup("inject"), nil]
+    defer { argv.forEach { free($0) } }
+    var ein: Int32 = -1, aus: Int32 = -1, err: Int32 = -1
+    let pid = tp_spawn(k.op, &argv, nil, &ein, &aus, &err)
+    guard pid > 0 else { throw ProxyFehler.freigabeFehlt("op startet nicht: \(k.op)") }
+    let einH = FileHandle(fileDescriptor: ein, closeOnDealloc: true)
+    let ausH = FileHandle(fileDescriptor: aus, closeOnDealloc: true)
+    let errH = FileHandle(fileDescriptor: err, closeOnDealloc: true)
+    einH.write(Data(vorlage.utf8))
+    try? einH.close()
+    var daten = ausH.readDataToEndOfFile()
+    defer { daten.resetBytes(in: 0..<daten.count) }
+    let fehler = String(decoding: errH.readDataToEndOfFile().prefix(200), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    var status: Int32 = 0
+    waitpid(pid, &status, 0)
+    let code = (status & 0x7f) == 0 ? (status >> 8) & 0xff : -1
+    guard code == 0 else { throw ProxyFehler.freigabeFehlt("op inject Exit \(code): \(fehler)") }
+    var werte: [String: String] = [:]
+    for zeile in String(decoding: daten, as: UTF8.self).split(separator: "\n") {
+        let teile = zeile.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        if teile.count == 2, namen.contains(String(teile[0])), !teile[1].isEmpty {
+            werte[String(teile[0])] = String(teile[1])
+        }
+    }
+    let leer = namen.filter { werte[$0] == nil }
+    if !leer.isEmpty { throw ProxyFehler.nichtEingerichtet("\(leer.joined(separator: ", ")) (Feld leer)") }
+    return werte
+}
+
+/// Holt nur die Werte dieses Aufrufs frisch aus dem Passwortmanager und behält nichts
+/// (außer dem Bitwarden-Session-Key im Speicher). bw:// geht an Bitwarden, op:// an 1Password.
 func werteHolen(_ namen: [String], _ k: Konfig) throws -> [String] {
     let fehlt = namen.filter { (k.refs[$0] ?? "").isEmpty }
     if !fehlt.isEmpty { throw ProxyFehler.nichtEingerichtet(fehlt.joined(separator: ", ")) }
     let start = Date()
     bwLock.lock()
     defer { bwLock.unlock() }
-    let werte = try namen.map { try wertHolen($0, k.refs[$0]!, k) }
-    log("Bitwarden: \(werte.count) Wert(e) in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+    let opNamen = namen.filter { k.refs[$0]!.hasPrefix("op://") }
+    let opWerte = opNamen.isEmpty ? [:] : try opHolen(opNamen, k)
+    let werte = try namen.map { try opWerte[$0] ?? wertHolen($0, k.refs[$0]!, k) }
+    log("Passwortmanager: \(werte.count) Wert(e) in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
     return werte
 }
 
@@ -564,8 +607,23 @@ func googleTokenErneuern(_ name: String, _ dienst: Dienst, _ k: Konfig) throws -
     throw ProxyFehler.anmeldung("google-oauth: \(fehler)")
 }
 
+/// Art "helpscout" (Add-on): Schlüssel app_id + app_secret, Token per client_credentials.
+/// Feste Adresse, nicht aus der Config: die Schlüssel gehen nur dorthin.
+func helpscoutToken(_ id: String, _ secret: String) throws -> String {
+    var req = URLRequest(url: URL(string: "https://api.helpscout.net/v2/oauth2/token")!,
+                         cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 30)
+    req.httpMethod = "POST"
+    req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+    req.httpBody = formKodieren([("grant_type", "client_credentials"), ("client_id", id), ("client_secret", secret)])
+    let (status, _, body) = try http(req)
+    guard status == 200, let j = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+          let t = j["access_token"] as? String else { throw ProxyFehler.anmeldung("helpscout \(status)") }
+    return t
+}
+
 func anmeldung(_ art: String, _ w: [String]) throws -> [(String, String)] {
     switch art {
+    case "helpscout": return [("Authorization", "Bearer \(try helpscoutToken(w[0], w[1]))")]
     case "bearer": return [("Authorization", "Bearer \(w[0])")]
     case "basic": return [("Authorization", "Basic " + Data("\(w[0]):\(w[1])".utf8).base64EncodedString())]
     default:
@@ -578,7 +636,7 @@ func anmeldung(_ art: String, _ w: [String]) throws -> [(String, String)] {
 /// Entfernt die Werte aus der Antwort, falls ein Dienst sie zurückspiegelt.
 func scrub(_ d: Data, _ werte: [String]) -> Data {
     var aus = d
-    let ersatz = Data("<Bitwarden>".utf8)
+    let ersatz = Data("<Passwortmanager>".utf8)
     for w in werte where w.utf8.count >= 6 {
         let muster = Data(w.utf8)
         while let r = aus.range(of: muster) { aus.replaceSubrange(r, with: ersatz) }
@@ -634,6 +692,10 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
 
     let dienst = k.dienste[name]!
     let google = dienst.art == "google-oauth"
+    // Art helpscout: Skripte holen sich erst selbst ein Token. Platzhalter zurückgeben, der Proxy setzt das echte ein.
+    if dienst.art == "helpscout" && rest.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "v2/oauth2/token" {
+        return json(200, ["access_token": "token-proxy", "token_type": "bearer", "expires_in": 7200])
+    }
     var werte: [String] = []
     var auth: [(String, String)] = []
     do {
@@ -649,8 +711,8 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
     } catch ProxyFehler.nichtEingerichtet(let fehlt) {
         return json(503, ["fehler": "\(name) nicht eingerichtet, Verweis fehlt in \(CONFIG_PFAD): \(fehlt)"])
     } catch ProxyFehler.freigabeFehlt(let grund) {
-        log("\(name): Bitwarden nicht verfügbar (\(grund))")
-        return json(503, ["fehler": "Bitwarden gesperrt, nicht angemeldet oder Entsperren abgebrochen"])
+        log("\(name): Passwortmanager nicht verfügbar (\(grund))")
+        return json(503, ["fehler": "Passwortmanager nicht verfügbar: Bitwarden gesperrt oder 1Password-Freigabe fehlt"])
     } catch {
         log("\(name) Anmeldung fehlgeschlagen: \(error)")
         return json(502, ["fehler": "Anmeldung bei \(name) fehlgeschlagen"])
@@ -695,8 +757,8 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
     } catch ProxyFehler.refreshUngueltig {
         return json(503, ["fehler": "\(name): Refresh-Token ungültig oder widerrufen. Neu anmelden, Token in Bitwarden ersetzen."])
     } catch ProxyFehler.freigabeFehlt(let grund) {
-        log("\(name): Bitwarden nicht verfügbar (\(grund))")
-        return json(503, ["fehler": "Bitwarden gesperrt, nicht angemeldet oder Entsperren abgebrochen"])
+        log("\(name): Passwortmanager nicht verfügbar (\(grund))")
+        return json(503, ["fehler": "Passwortmanager nicht verfügbar: Bitwarden gesperrt oder 1Password-Freigabe fehlt"])
     } catch {
         log("\(methode) \(name)/\(rest.prefix(80)) -> Fehler \((error as NSError).code)")
         return json(502, ["fehler": "\(name) nicht erreichbar: \((error as NSError).localizedDescription)"])

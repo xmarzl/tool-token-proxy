@@ -60,6 +60,14 @@ Menüleiste (Icon PX):
 - Eintrag fehlt lokal: der Proxy führt einmal `bw sync` aus.
 - Touch-ID-Entsperren der CLI: Flag `biometrics-sdk-ipc` in `bw` 2026.11.0 aus. Wechsel auf Weg B ohne Umbau, sobald Bitwarden es freigibt.
 
+## 1Password (Add-on, ab 2.2)
+- Verweis `op://<Tresor>/<Eintrag>/<Feld>` statt `bw://`. Beide Arten in einer Config möglich.
+- Der Proxy holt alle `op://`-Werte einer Anfrage mit einem `op inject`.
+- Freigabe per Touch ID in 1Password. Kein Master-Passwort-Dialog im Proxy.
+- Pfad der CLI: `"op"` in `config.json`. Standard `/opt/homebrew/bin/op`.
+- `op` startet über `tp_spawn` eigenverantwortlich (disclaim). Sonst verweigert macOS-TCC den Zugriff ohne Dialog.
+- Einmal einrichten: 1Password-App, Einstellungen, Entwickler, CLI-Integration an.
+
 ## Antworten des Proxys
 
 | Code | Meldung | Abhilfe |
@@ -99,8 +107,8 @@ Alle anderen Codes kommen vom Dienst selbst.
 ## Dienst hinzufügen
 
 1. `dienste` in `config.json`: Name, `basis` (https), `art`, `schluessel`
-   - Arten: `bearer`, `basic` (2 Schlüssel: Login + Passwort), `header:<Name>`
-2. `refs` in `config.json`: Schlüsselname -> `bw://<Eintrag>/<Feld>`
+   - Arten: `bearer`, `basic` (2 Schlüssel: Login + Passwort), `header:<Name>`, `query:<Name>`, `google-oauth` (3 Schlüssel), `helpscout` (2 Schlüssel: App-ID + App-Secret)
+2. `refs` in `config.json`: Schlüsselname -> `bw://<Eintrag>/<Feld>` oder `op://<Tresor>/<Eintrag>/<Feld>`
 3. Kein Neubau, kein Neustart nötig.
 
 - `config.json` liest der Proxy bei jeder Anfrage neu.
@@ -162,3 +170,9 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Gesendet wird nur die Anfrage (IP, User-Agent `Token-Proxy/<Version>`). Keine Config, keine Schlüssel.
 - Abschalten: `"update_pruefung": false` in der Config.
 - Neue Version veröffentlichen: `VERSION` und `CFBundleShortVersionString` gleichzeitig erhöhen.
+
+## Art `helpscout` (Add-on, ab 2.2)
+- Schlüssel: App-ID und App-Secret der HelpScout-App.
+- Der Proxy holt je Anfrage ein Token per `client_credentials` bei `https://api.helpscout.net/v2/oauth2/token`.
+- Ruft ein Skript selbst `/<dienst>/v2/oauth2/token` auf, antwortet der Proxy mit dem Platzhalter `token-proxy`.
+- Bestehende HelpScout-Skripte laufen damit ohne Umbau.
