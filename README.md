@@ -15,3 +15,6 @@
 ## Nicht im Repo
 - `config.json` (liegt root-geschützt unter `/Library/Application Support/token-proxy/`)
 - Schlüssel, Tokens, Passwörter
+
+## Lizenz
+- PolyForm Noncommercial 1.0.0, siehe `LICENSE`.
