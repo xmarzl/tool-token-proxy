@@ -65,7 +65,7 @@ struct Konfig {
                 guard let b = v["basis"] as? String, b.hasPrefix("https://"),
                       let a = v["art"] as? String, let sk = v["schluessel"] as? [String] else { continue }
                 let noetig = a == "basic" ? 2 : (a == "google-oauth" ? 3 : 1)
-                guard sk.count == noetig, a == "bearer" || a == "basic" || a == "google-oauth" || a.hasPrefix("header:") else { continue }
+                guard sk.count == noetig, a == "bearer" || a == "basic" || a == "google-oauth" || a.hasPrefix("header:") || a.hasPrefix("query:") else { continue }
                 k.dienste[n] = Dienst(basis: b.hasSuffix("/") ? String(b.dropLast()) : b, art: a, schluessel: sk)
             }
         }
@@ -568,6 +568,7 @@ func anmeldung(_ art: String, _ w: [String]) throws -> [(String, String)] {
     case "basic": return [("Authorization", "Basic " + Data("\(w[0]):\(w[1])".utf8).base64EncodedString())]
     default:
         if art.hasPrefix("header:") { return [(String(art.dropFirst(7)), w[0])] }
+        if art.hasPrefix("query:") { return [] } // Schlüssel geht als URL-Parameter, siehe queryMitSchluessel
         throw ProxyFehler.anmeldung(art)
     }
 }
@@ -653,7 +654,16 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         return json(502, ["fehler": "Anmeldung bei \(name) fehlgeschlagen"])
     }
 
-    guard let url = URL(string: "\(dienst.basis)/\(rest)" + (query.isEmpty ? "" : "?\(query)")) else {
+    var queryEnde = query
+    if dienst.art.hasPrefix("query:"), let wert = werte.first {
+        // Art "query:<name>": Schlüssel als URL-Parameter (z. B. Bing Webmaster: apikey). Parameter des Aufrufers gleichen Namens entfallen.
+        let pname = String(dienst.art.dropFirst(6))
+        var erlaubt = CharacterSet.urlQueryAllowed
+        erlaubt.remove(charactersIn: "&=+#")
+        let uebrige = query.split(separator: "&").filter { !$0.lowercased().hasPrefix(pname.lowercased() + "=") }.map(String.init)
+        queryEnde = (uebrige + ["\(pname)=\(wert.addingPercentEncoding(withAllowedCharacters: erlaubt) ?? "")"]).joined(separator: "&")
+    }
+    guard let url = URL(string: "\(dienst.basis)/\(rest)" + (queryEnde.isEmpty ? "" : "?\(queryEnde)")) else {
         return json(400, ["fehler": "ungültiger Pfad"])
     }
     var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 120)

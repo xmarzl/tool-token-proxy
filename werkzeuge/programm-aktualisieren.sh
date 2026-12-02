@@ -1,9 +1,9 @@
 #!/bin/zsh
 # Token-Proxy: nur das Programm ersetzen. Config und LaunchAgent bleiben unberührt (root-eigen).
-# Quelle: gebaute App in ~/Documents/Projects/tmp/token-proxy/build (vorher ./build.sh).
+# Quelle: gebaute App in ~/Documents/Projects/tool-token-proxy/quelle/build (vorher zsh quelle/build.sh).
 # Ausführen im echten Terminal: zsh <diese Datei>. Fragt einmal nach dem sudo-Passwort.
 set -euo pipefail
-Q="$HOME/Documents/Projects/tmp/token-proxy"
+Q="$HOME/Documents/Projects/tool-token-proxy/quelle"
 Z="/Library/Application Support/token-proxy"
 ID="com.breathworkspace.token-proxy"
 [[ -d "$Q/build/Token-Proxy.app" ]] || { echo "Gebaute App fehlt: $Q/build"; exit 1; }
