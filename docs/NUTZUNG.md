@@ -104,6 +104,20 @@ Alle anderen Codes kommen vom Dienst selbst.
 - Werte nur für eine Anfrage im Speicher, danach verworfen
 - Log `~/Library/Logs/token-proxy.log`: Methode, Dienst, Pfad (80 Zeichen), Status, Anwendung. Nie Werte. Nie Query.
 
+## Einstellungsfenster (ab 2.3)
+- Menüleiste, Einstellungen … (Cmd+,)
+- Oder App öffnen: `/Applications/Token-Proxy.app` (Finder, Spotlight, gibby)
+  - Verknüpfung auf das root-geschützte Programm, legt der Installer an
+  - Ein zweiter Start öffnet die Einstellungen der laufenden Instanz.
+- Öffnen per Touch ID.
+- Ohne Touch ID: GUI-Passwort, einmal angelegt.
+- Das GUI-Passwort liegt als PBKDF2-Hash in `config.json` (`gui_passwort`).
+- Reiter Dienste: Name, Basis, Art, Schlüssel mit Verweis.
+- Reiter Allgemein: Port, Freigabe, CLI-Pfade, GUI-Passwort.
+- Speichern schreibt die Config als root. macOS fragt das Administrator-Passwort.
+- Fenster schließen sperrt wieder.
+- Selbsttest ohne GUI: `Token-Proxy --einstellungen-test`
+
 ## Dienst hinzufügen
 
 1. `dienste` in `config.json`: Name, `basis` (https), `art`, `schluessel`
