@@ -956,6 +956,7 @@ func iconsetSchreiben(_ ordner: String) {
 /// Abschalten: "update_pruefung": false in der Config.
 let VERSION_URL = "https://raw.githubusercontent.com/xmarzl/tool-token-proxy/main/VERSION"
 let PROJEKT_URL = "https://github.com/xmarzl/tool-token-proxy"
+let DIST_URL = "https://raw.githubusercontent.com/xmarzl/tool-token-proxy/main/dist"
 let VERSION_INSTALLIERT = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
 
 func versionTeile(_ s: String) -> [Int]? {
@@ -1005,7 +1006,7 @@ let UPDATE = UpdatePruefung()
 
 // MARK: - Selbst-Update
 
-/// Lädt nach "Ja" die fertige App aus dem GitHub-Release, prüft die SHA-256-Summe und lässt den
+/// Lädt nach "Ja" die fertige App aus dem Repo (dist/<Version>/), prüft die SHA-256-Summe und lässt den
 /// root-eigenen Helfer (Contents/Resources/update-helfer.sh) per macOS-Passwortdialog austauschen.
 /// Nur aus dem geschützten Installationsordner. Sonst bleibt es beim Öffnen der Projektseite.
 let INSTALL_APP = "/Library/Application Support/token-proxy/Token-Proxy.app"
@@ -1057,7 +1058,7 @@ final class SelbstUpdate {
 
     private func ablauf(_ version: String) -> String? {
         guard versionTeile(version) != nil else { return "Version ungültig" }
-        let basis = "\(PROJEKT_URL)/releases/download/v\(version)"
+        let basis = "\(DIST_URL)/\(version)"
         log("Selbst-Update \(version): Download")
         guard let zip = laden("\(basis)/Token-Proxy.zip", max: ZIP_MAX) else { return "Download fehlgeschlagen" }
         guard let sumDaten = laden("\(basis)/Token-Proxy.zip.sha256", max: 512),

@@ -162,7 +162,7 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Läuft die App nicht im geschützten Ordner `/Library/Application Support/token-proxy/`, öffnet der Klick nur die Projektseite.
 - `/_status` zeigt `version` und `update`.
 - Installiert wird nie still. Immer erst Dialog „Ja", dann Passwortdialog.
-- Quelle: GitHub-Release `v<Version>` mit `Token-Proxy.zip` und `Token-Proxy.zip.sha256`.
+- Quelle: `dist/<Version>/Token-Proxy.zip` und `.sha256` im Repo, Zweig `main` (raw.githubusercontent.com).
 - Der Proxy prüft die SHA-256-Summe. Der Helfer prüft sie als root erneut an einer root-eigenen Kopie.
 - Der Helfer prüft Bundle-ID, Version und Signatur der entpackten App.
 - Der Helfer (`Contents/Resources/update-helfer.sh`) startet nur aus dem root-eigenen Ordner und nur ohne Schreibrecht für andere.
@@ -175,7 +175,6 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Abschalten: `"update_pruefung": false` in der Config.
 - Neue Version veröffentlichen:
   1. `VERSION` und `CFBundleShortVersionString` gleichzeitig erhöhen, `CFBundleVersion` +1.
-  2. `zsh werkzeuge/release-bauen.sh` baut `Token-Proxy.zip` und `.sha256`.
-  3. Commit auf dem Arbeitszweig, Zweig pushen.
-  4. `gh release create v<Version> quelle/build/release/Token-Proxy.zip quelle/build/release/Token-Proxy.zip.sha256 --target <Zweig>`
-  5. Erst danach Zweig nach `main` bringen. Dann sieht der Proxy `VERSION`. Sonst findet er ein Update ohne Download.
+  2. `zsh werkzeuge/release-bauen.sh` baut `dist/<Version>/Token-Proxy.zip` und `.sha256`.
+  3. Alles in einem Commit. Zweig nach `main`.
+  4. Dann sieht der Proxy `VERSION` und `dist/<Version>/` gleichzeitig.
