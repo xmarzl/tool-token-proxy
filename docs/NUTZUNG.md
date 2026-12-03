@@ -167,6 +167,8 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Neuer: Menüleiste zeigt „Update <Version> installieren …".
 - Klick öffnet den Dialog „Version <X> installieren? Ja / Nein".
 - Bei Ja: Download, Prüfsumme, macOS-Passwortdialog, Austausch, Neustart.
+- „Nach Updates suchen …“ antwortet immer: „aktuell“, „verfügbar“ (dann gleich der Dialog) oder Fehler.
+- Ohne Oberfläche: `"/Library/Application Support/token-proxy/Token-Proxy.app/Contents/MacOS/Token-Proxy" --update`. Fragt im Terminal „Installieren? [j/N]“. Das sudo-Passwort fragt das Terminal. Gleicher Download, gleiche Prüfungen.
 - Läuft die App nicht im geschützten Ordner `/Library/Application Support/token-proxy/`, öffnet der Klick nur die Projektseite.
 - `/_status` zeigt `version` und `update`.
 - Installiert wird nie still. Immer erst Dialog „Ja", dann Passwortdialog.
@@ -178,7 +180,7 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Neustart per `launchctl kickstart -k`. Log: `Selbst-Update …`.
 - Grenze: Die Prüfsumme liegt im selben Release. Sie schützt vor kaputten Downloads, nicht vor einem gekaperten GitHub-Konto.
 - Handarbeit bleibt möglich: `git pull`, `zsh quelle/build.sh`, `zsh werkzeuge/programm-aktualisieren.sh`.
-- Version 2.3 und älter kann das nicht. Einmal von Hand auf 2.4 oder höher.
+- Version 2.3 und älter kann das nicht. Einmal von Hand auf 2.5 oder höher. `--update` gibt es ab 2.5.
 - Gesendet wird nur die Anfrage (IP, User-Agent `Token-Proxy/<Version>`). Keine Config, keine Schlüssel.
 - Abschalten: `"update_pruefung": false` in der Config.
 - Neue Version veröffentlichen:

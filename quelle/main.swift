@@ -1041,26 +1041,43 @@ final class UpdatePruefung {
 
     var neueVersion: String? { sperre.lock(); defer { sperre.unlock() }; return neu }
 
-    func pruefen() {
-        guard (try? Konfig.laden().updatePruefung) ?? true else { return }
+    /// `meldung` kommt auf dem Hauptthread und sagt dem Menü, was gefunden wurde.
+    func pruefen(meldung: ((String) -> Void)? = nil) {
+        func melden(_ t: String) { if let m = meldung { DispatchQueue.main.async { m(t) } } }
+        guard (try? Konfig.laden().updatePruefung) ?? true else { melden("Die Update-Prüfung ist abgeschaltet."); return }
+        DispatchQueue.global().async {
+            guard let s = UpdatePruefung.onlineVersion() else {
+                log("Update-Prüfung: keine gültige Antwort")
+                melden("Keine Antwort von GitHub.")
+                return
+            }
+            let neuer = versionNeuer(s, als: VERSION_INSTALLIERT)
+            self.sperre.lock()
+            self.neu = neuer ? s : nil
+            self.zuletzt = Date()
+            self.sperre.unlock()
+            log("Update-Prüfung: online \(s), installiert \(VERSION_INSTALLIERT)\(neuer ? " -> Update verfügbar" : "")")
+            melden(neuer ? "Version \(s) ist verfügbar." : "Version \(VERSION_INSTALLIERT) ist aktuell.\nIm Netz steht \(s).")
+        }
+    }
+
+    /// Blockierend. Liest VERSION aus dem Repo. nil bei Fehler.
+    static func onlineVersion() -> String? {
         var req = URLRequest(url: URL(string: VERSION_URL)!, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         req.setValue("Token-Proxy/\(VERSION_INSTALLIERT)", forHTTPHeaderField: "User-Agent")
         let cfg = URLSessionConfiguration.ephemeral
         cfg.httpCookieStorage = nil
         cfg.urlCredentialStorage = nil
+        let sem = DispatchSemaphore(value: 0)
+        var ergebnis: String?
         URLSession(configuration: cfg).dataTask(with: req) { data, antwort, fehler in
-            guard fehler == nil, (antwort as? HTTPURLResponse)?.statusCode == 200, let d = data, d.count <= 32,
-                  let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  versionTeile(s) != nil else {
-                log("Update-Prüfung: keine gültige Antwort")
-                return
-            }
-            self.sperre.lock()
-            self.neu = versionNeuer(s, als: VERSION_INSTALLIERT) ? s : nil
-            self.zuletzt = Date()
-            self.sperre.unlock()
-            log("Update-Prüfung: online \(s), installiert \(VERSION_INSTALLIERT)\(versionNeuer(s, als: VERSION_INSTALLIERT) ? " -> Update verfügbar" : "")")
+            if fehler == nil, (antwort as? HTTPURLResponse)?.statusCode == 200, let d = data, d.count <= 32,
+               let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               versionTeile(s) != nil { ergebnis = s }
+            sem.signal()
         }.resume()
+        sem.wait()
+        return ergebnis
     }
 }
 
@@ -1118,24 +1135,69 @@ final class SelbstUpdate {
         }
     }
 
-    private func ablauf(_ version: String) -> String? {
-        guard versionTeile(version) != nil else { return "Version ungültig" }
+    struct Paket { let zip: String; let soll: String }
+
+    /// Lädt, prüft die Summe, legt die ZIP in einen privaten Ordner. Rückgabe: Paket oder Fehlertext.
+    private func vorbereiten(_ version: String, ordner: URL) -> (Paket?, String?) {
+        guard versionTeile(version) != nil else { return (nil, "Version ungültig") }
         let basis = "\(DIST_URL)/\(version)"
         log("Selbst-Update \(version): Download")
-        guard let zip = laden("\(basis)/Token-Proxy.zip", max: ZIP_MAX) else { return "Download fehlgeschlagen" }
+        guard let zip = laden("\(basis)/Token-Proxy.zip", max: ZIP_MAX) else { return (nil, "Download fehlgeschlagen") }
         guard let sumDaten = laden("\(basis)/Token-Proxy.zip.sha256", max: 512),
               let sumText = String(data: sumDaten, encoding: .utf8),
               let soll = sumText.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).first.map({ String($0).lowercased() }),
-              soll.count == 64, soll.allSatisfy({ $0.isHexDigit }) else { return "Prüfsumme fehlt" }
+              soll.count == 64, soll.allSatisfy({ $0.isHexDigit }) else { return (nil, "Prüfsumme fehlt") }
         let ist = SHA256.hash(data: zip).map { String(format: "%02x", $0) }.joined()
-        guard ist == soll else { return "Prüfsumme stimmt nicht" }
-
-        let ordner = FileManager.default.temporaryDirectory.appendingPathComponent("token-proxy-update-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: ordner) }
+        guard ist == soll else { return (nil, "Prüfsumme stimmt nicht") }
         do {
             try FileManager.default.createDirectory(at: ordner, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try zip.write(to: ordner.appendingPathComponent("Token-Proxy.zip"))
-        } catch { return "Zwischenspeichern fehlgeschlagen" }
+            let ziel = ordner.appendingPathComponent("Token-Proxy.zip")
+            try zip.write(to: ziel)
+            return (Paket(zip: ziel.path, soll: soll), nil)
+        } catch { return (nil, "Zwischenspeichern fehlgeschlagen") }
+    }
+
+    private func neuerOrdner() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("token-proxy-update-\(UUID().uuidString)")
+    }
+
+    /// Terminal-Weg ohne Oberfläche: `Token-Proxy --update`. Rückgabe = Exit-Code.
+    func terminalUpdate() -> Int32 {
+        print("Token-Proxy \(VERSION_INSTALLIERT)")
+        guard SelbstUpdate.moeglich else {
+            print("Nicht möglich: Die App liegt nicht in \(INSTALL_APP) oder der Helfer fehlt.")
+            return 1
+        }
+        guard let online = UpdatePruefung.onlineVersion() else { print("Keine Antwort von GitHub."); return 1 }
+        guard versionNeuer(online, als: VERSION_INSTALLIERT) else { print("Aktuell. Im Netz steht \(online)."); return 0 }
+        print("Version \(online) ist verfügbar. Installieren? [j/N] ", terminator: "")
+        fflush(stdout)
+        guard let antwort = readLine()?.lowercased(), antwort == "j" || antwort == "ja" else { print("Abgebrochen."); return 0 }
+        let ordner = neuerOrdner()
+        defer { try? FileManager.default.removeItem(at: ordner) }
+        let (paket, fehler) = vorbereiten(online, ordner: ordner)
+        guard let pk = paket else { print(fehler ?? "Fehler"); return 1 }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        p.arguments = [SelbstUpdate.helferPfad, pk.zip, pk.soll, INSTALL_APP, online]
+        do { try p.run() } catch { print("sudo nicht startbar."); return 1 }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { print("Installation fehlgeschlagen."); return 1 }
+        print("Version \(online) installiert. Neustart …")
+        let k = Process()
+        k.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        k.arguments = ["kickstart", "-k", "gui/\(getuid())/\(LAUNCHD_ID)"]
+        var neuGestartet = false
+        if (try? k.run()) != nil { k.waitUntilExit(); neuGestartet = k.terminationStatus == 0 }
+        if !neuGestartet { print("Neustart nicht möglich. Bitte den Proxy selbst starten.") }
+        return 0
+    }
+
+    private func ablauf(_ version: String) -> String? {
+        let ordner = neuerOrdner()
+        defer { try? FileManager.default.removeItem(at: ordner) }
+        let (paket, fehler) = vorbereiten(version, ordner: ordner)
+        guard let pk = paket else { return fehler }
 
         // Argumente einzeln quoten (quoted form), nie in den Skript-Text einbauen.
         let appleScript = [
@@ -1150,7 +1212,7 @@ final class SelbstUpdate {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = appleScript.flatMap { ["-e", $0] } + [
-            SelbstUpdate.helferPfad, ordner.appendingPathComponent("Token-Proxy.zip").path, soll, INSTALL_APP, version,
+            SelbstUpdate.helferPfad, pk.zip, pk.soll, INSTALL_APP, version,
         ]
         let aus = Pipe()
         p.standardOutput = aus
@@ -1256,7 +1318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             menu.addItem(zeile("Version \(VERSION_INSTALLIERT)" + (UPDATE.zuletzt != nil ? " · aktuell" : "")))
         }
-        menu.addItem(knopf("Nach Updates suchen", #selector(updateSuchen)))
+        menu.addItem(knopf("Nach Updates suchen …", #selector(updateSuchen)))
         menu.addItem(.separator())
         menu.addItem(knopf("Token-Proxy beenden", #selector(beenden), "q"))
     }
@@ -1312,7 +1374,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func updateSuchen() { UPDATE.pruefen() }
+    @objc func updateSuchen() {
+        UPDATE.pruefen { text in
+            if UPDATE.neueVersion != nil { self.updateSeite(); return }
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.messageText = text
+            a.addButton(withTitle: "OK")
+            a.runModal()
+        }
+    }
 
     @objc func logOeffnen() { NSWorkspace.shared.open(URL(fileURLWithPath: LOG_PFAD)) }
 
@@ -1329,6 +1400,9 @@ let argumente = CommandLine.arguments
 if argumente.count == 3, argumente[1] == "--iconset" {
     iconsetSchreiben(argumente[2])
     exit(0)
+}
+if argumente.count == 2, argumente[1] == "--update" {
+    exit(SELBSTUPDATE.terminalUpdate())
 }
 signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
