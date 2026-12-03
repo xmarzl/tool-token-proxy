@@ -4,7 +4,7 @@
 # Enthält keine Werte. Fragt einmal nach dem sudo-Passwort.
 set -euo pipefail
 
-Q="$HOME/Documents/Projects/tmp/token-proxy"
+Q="${0:A:h}/../quelle"
 Z="/Library/Application Support/token-proxy"
 ID="com.breathworkspace.token-proxy"
 ALT_CONFIG="$HOME/.config/token-proxy/config.json"
