@@ -1169,6 +1169,8 @@ let SELBSTUPDATE = SelbstUpdate()
 
 // MARK: - Menüleiste
 
+let EINSTELLUNGEN_OEFFNEN = Notification.Name("com.breathworkspace.token-proxy.einstellungen")
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     var server: Server?
@@ -1179,9 +1181,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let andere = NSRunningApplication.runningApplications(withBundleIdentifier: id)
                 .filter { $0.processIdentifier != getpid() }
             if let a = andere.first {
+                // Zweiter Start (Finder, gibby, Spotlight): laufende Instanz öffnet die Einstellungen.
+                DistributedNotificationCenter.default().postNotificationName(
+                    EINSTELLUNGEN_OEFFNEN, object: nil, userInfo: nil, deliverImmediately: true)
                 log("läuft schon (PID \(a.processIdentifier)), zweite Instanz beendet")
                 exit(0)
             }
+            DistributedNotificationCenter.default().addObserver(
+                forName: EINSTELLUNGEN_OEFFNEN, object: nil, queue: .main) { _ in EINSTELLUNGEN.zeigen() }
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = menueIcon()
@@ -1193,6 +1200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         starten()
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { UPDATE.pruefen() }
         Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in UPDATE.pruefen() }
+    }
+
+    /// Öffnen der App über Finder, gibby oder Spotlight zeigt die Einstellungen.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        EINSTELLUNGEN.zeigen()
+        return false
     }
 
     func starten() {
@@ -1246,6 +1259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alle.isEnabled = !liste.isEmpty
         menu.addItem(alle)
         menu.addItem(knopf("Bitwarden sperren", #selector(tresorSperren)))
+        menu.addItem(knopf("Einstellungen …", #selector(einstellungenOeffnen), ","))
         menu.addItem(knopf("Log öffnen", #selector(logOeffnen)))
         menu.addItem(.separator())
         if SELBSTUPDATE.istLaufend {
@@ -1314,6 +1328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func updateSuchen() { UPDATE.pruefen() }
 
+    @objc func einstellungenOeffnen() { EINSTELLUNGEN.zeigen() }
+
     @objc func logOeffnen() { NSWorkspace.shared.open(URL(fileURLWithPath: LOG_PFAD)) }
 
     @objc func beenden() {
@@ -1329,6 +1345,9 @@ let argumente = CommandLine.arguments
 if argumente.count == 3, argumente[1] == "--iconset" {
     iconsetSchreiben(argumente[2])
     exit(0)
+}
+if argumente.count == 2, argumente[1] == "--einstellungen-test" {
+    exit(einstellungenSelbsttest())
 }
 signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared

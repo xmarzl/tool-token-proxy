@@ -17,6 +17,8 @@ sudo ditto "$Q/build/Token-Proxy.app" "$Z/Token-Proxy.app"
 echo "3/4 Besitzer root"
 sudo chown -R root:wheel "$Z/Token-Proxy.app"
 sudo chmod -R go-w "$Z/Token-Proxy.app"
+echo "Verknüpfung /Applications/Token-Proxy.app (für Finder, Spotlight, gibby)"
+sudo ln -sfn "$Z/Token-Proxy.app" "/Applications/Token-Proxy.app"
 echo "4/4 Proxy starten"
 launchctl bootstrap "gui/$UID" "/Library/LaunchAgents/$ID.plist"
 sleep 6

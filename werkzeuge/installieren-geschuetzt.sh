@@ -32,6 +32,8 @@ sudo chmod -R go-w "$Z"
 sudo chmod 755 "$Z"
 sudo chmod 644 "$Z/config.json" "/Library/LaunchAgents/$ID.plist"
 
+echo "Verknüpfung /Applications/Token-Proxy.app (für Finder, Spotlight, gibby)"
+sudo ln -sfn "$Z/Token-Proxy.app" "/Applications/Token-Proxy.app"
 echo "6/6 alte Kopien entfernen, neu starten"
 rm -f "$HOME/Library/LaunchAgents/$ID.plist"
 rm -rf "$HOME/Applications/Token-Proxy.app"

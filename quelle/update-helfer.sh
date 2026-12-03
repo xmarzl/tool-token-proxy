@@ -56,4 +56,6 @@ rm -rf "$ZIEL.alt"
 mv "$ZIEL" "$ZIEL.alt"
 mv "$ZIEL.neu" "$ZIEL"
 rm -rf "$ZIEL.alt"
+# Verknüpfung für Finder, Spotlight und gibby
+ln -sfn "$ZIEL" "/Applications/Token-Proxy.app"
 echo "ok $VER"
