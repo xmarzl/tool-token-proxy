@@ -36,6 +36,11 @@ enum Farbe {
 
 let MONO = Font.system(size: 12, design: .monospaced)
 
+/// Hover-Zustand ohne @State: Das Macro-Plugin von SwiftUI fehlt in den Command-Line-Tools.
+final class Ueber: ObservableObject {
+    @Published var an = false
+}
+
 // MARK: - Formen
 
 /// Rechteck mit abgeschrägten Ecken oben links und unten rechts, wie die Panels der HUD-Vorlage.
@@ -177,15 +182,16 @@ enum KnopfArt { case primaer, sekundaer, gefahr }
 
 struct KnopfStil: ButtonStyle {
     var art: KnopfArt = .sekundaer
+    var klein = false
     @Environment(\.isEnabled) private var aktiv
 
     func makeBody(configuration: Configuration) -> some View {
         let farbe: Color = art == .gefahr ? Farbe.rot : Farbe.cyan
         configuration.label
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: klein ? 11 : 12, weight: .semibold))
             .tracking(0.4)
             .foregroundStyle(art == .primaer ? Farbe.grund : farbe)
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, klein ? 10 : 16).padding(.vertical, klein ? 4 : 8)
             .background(Abschraegung(ecke: 7).fill(art == .primaer ? farbe : farbe.opacity(configuration.isPressed ? 0.22 : 0.10)))
             .overlay(Abschraegung(ecke: 7).stroke(farbe.opacity(art == .primaer ? 0 : 0.55), lineWidth: 1))
             .shadow(color: art == .primaer && aktiv ? farbe.opacity(0.45) : .clear, radius: 8)
@@ -250,55 +256,141 @@ struct TabLeiste: View {
     }
 }
 
-// MARK: - Fluss: Client, Proxy, API
+// MARK: - Illustration: Client, Proxy, API (Bild, ohne Bewegung)
 
-struct Datenpunkt: View {
-    var versatz: Double = 0
+struct MonitorBild: View {
+    let u: CGFloat
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7 * u).fill(Farbe.cyan.opacity(0.08))
+                RoundedRectangle(cornerRadius: 7 * u).stroke(Farbe.cyan, lineWidth: 1.6 * u)
+                Path { p in
+                    p.move(to: CGPoint(x: 10 * u, y: 36 * u))
+                    p.addLine(to: CGPoint(x: 22 * u, y: 26 * u))
+                    p.addLine(to: CGPoint(x: 32 * u, y: 31 * u))
+                    p.addLine(to: CGPoint(x: 46 * u, y: 16 * u))
+                    p.addLine(to: CGPoint(x: 58 * u, y: 22 * u))
+                }
+                .stroke(Farbe.violett, style: StrokeStyle(lineWidth: 2 * u, lineCap: .round, lineJoin: .round))
+                .frame(width: 68 * u, height: 48 * u, alignment: .topLeading)
+            }
+            .frame(width: 68 * u, height: 48 * u)
+            .shadow(color: Farbe.cyan.opacity(0.35), radius: 8 * u)
+            Rectangle().fill(Farbe.cyan.opacity(0.6)).frame(width: 6 * u, height: 8 * u)
+            Capsule().fill(Farbe.cyan.opacity(0.6)).frame(width: 30 * u, height: 3 * u)
+        }
+    }
+}
+
+struct ServerBild: View {
+    let u: CGFloat
+    var body: some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 5 * u) {
+                ForEach(0..<3, id: \.self) { i in
+                    HStack(spacing: 5 * u) {
+                        Circle().fill(i == 1 ? Farbe.gruen : Farbe.cyan).frame(width: 5 * u, height: 5 * u)
+                            .shadow(color: i == 1 ? Farbe.gruen : Farbe.cyan, radius: 3 * u)
+                        Circle().fill(Farbe.text2.opacity(0.6)).frame(width: 5 * u, height: 5 * u)
+                        Spacer(minLength: 0)
+                        Capsule().fill(Farbe.cyan.opacity(0.5)).frame(width: 22 * u, height: 3 * u)
+                    }
+                    .padding(.horizontal, 9 * u)
+                    .frame(width: 78 * u, height: 24 * u)
+                    .background(Abschraegung(ecke: 6 * u).fill(LinearGradient(colors: [Farbe.cyan.opacity(0.22), Farbe.violett.opacity(0.22)], startPoint: .leading, endPoint: .trailing)))
+                    .overlay(Abschraegung(ecke: 6 * u).stroke(Farbe.cyan.opacity(0.85), lineWidth: 1.4 * u))
+                }
+            }
+            .padding(.top, 16 * u)
+            .shadow(color: Farbe.cyan.opacity(0.35), radius: 9 * u)
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 15 * u, weight: .semibold))
+                .foregroundStyle(Farbe.grund)
+                .frame(width: 30 * u, height: 30 * u)
+                .background(Circle().fill(Farbe.cyan))
+                .shadow(color: Farbe.cyan.opacity(0.8), radius: 9 * u)
+                .offset(y: -2 * u)
+        }
+    }
+}
+
+struct GlobusBild: View {
+    let u: CGFloat
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(colors: [Farbe.violett.opacity(0.30), Farbe.violett.opacity(0.04)], center: .center, startRadius: 2, endRadius: 40 * u))
+            Circle().stroke(Farbe.cyan, lineWidth: 1.6 * u)
+            Ellipse().stroke(Farbe.cyan.opacity(0.7), lineWidth: 1.2 * u).frame(width: 36 * u)
+            Ellipse().stroke(Farbe.cyan.opacity(0.7), lineWidth: 1.2 * u).frame(width: 12 * u)
+            Rectangle().fill(Farbe.cyan.opacity(0.7)).frame(width: 70 * u, height: 1.2 * u)
+            Path { p in
+                p.move(to: CGPoint(x: 6 * u, y: 23 * u)); p.addLine(to: CGPoint(x: 64 * u, y: 23 * u))
+                p.move(to: CGPoint(x: 6 * u, y: 47 * u)); p.addLine(to: CGPoint(x: 64 * u, y: 47 * u))
+            }
+            .stroke(Farbe.cyan.opacity(0.45), lineWidth: 1 * u)
+            .frame(width: 70 * u, height: 70 * u, alignment: .topLeading)
+        }
+        .frame(width: 70 * u, height: 70 * u)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Farbe.cyan, lineWidth: 1.6 * u))
+        .shadow(color: Farbe.cyan.opacity(0.4), radius: 9 * u)
+    }
+}
+
+struct Verbinder: View {
+    let u: CGFloat
+    let text: String
+    let farbe: Color
+
+    var body: some View {
+        VStack(spacing: 4 * u) {
+            Text(text).font(.system(size: max(8, 10 * u), design: .monospaced)).foregroundStyle(farbe)
             Canvas { g, size in
                 let y = size.height / 2
-                var p = Path()
-                p.move(to: CGPoint(x: 0, y: y))
-                p.addLine(to: CGPoint(x: size.width, y: y))
-                g.stroke(p, with: .color(Farbe.linie), style: StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
-                let t = ctx.date.timeIntervalSinceReferenceDate * 0.55 + versatz
-                let x = size.width * (t - t.rounded(.down))
-                g.fill(Path(ellipseIn: CGRect(x: x - 7, y: y - 7, width: 14, height: 14)), with: .color(Farbe.cyan.opacity(0.18)))
-                g.fill(Path(ellipseIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6)), with: .color(Farbe.cyan))
+                var linie = Path()
+                linie.move(to: CGPoint(x: 8 * u, y: y)); linie.addLine(to: CGPoint(x: size.width - 8 * u, y: y))
+                g.stroke(linie, with: .color(farbe.opacity(0.8)), style: StrokeStyle(lineWidth: 1.5 * u, dash: [4 * u, 4 * u]))
+                var rechts = Path()
+                rechts.move(to: CGPoint(x: size.width, y: y))
+                rechts.addLine(to: CGPoint(x: size.width - 9 * u, y: y - 5 * u))
+                rechts.addLine(to: CGPoint(x: size.width - 9 * u, y: y + 5 * u))
+                rechts.closeSubpath()
+                g.fill(rechts, with: .color(farbe))
+                var links = Path()
+                links.move(to: CGPoint(x: 0, y: y))
+                links.addLine(to: CGPoint(x: 9 * u, y: y - 5 * u))
+                links.addLine(to: CGPoint(x: 9 * u, y: y + 5 * u))
+                links.closeSubpath()
+                g.fill(links, with: .color(farbe.opacity(0.55)))
             }
+            .frame(height: 12 * u)
         }
-        .frame(height: 16)
+        .frame(width: 98 * u)
     }
 }
 
-struct Knoten: View {
-    let symbol: String
-    let titel: String
-    var stark = false
+struct Illustration: View {
+    var u: CGFloat = 1
+    var beschriftung = true
 
     var body: some View {
-        VStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(stark ? Farbe.grund : Farbe.cyan)
-                .frame(width: 42, height: 42)
-                .background(Abschraegung(ecke: 9).fill(stark ? Farbe.cyan : Farbe.cyan.opacity(0.08)))
-                .overlay(Abschraegung(ecke: 9).stroke(Farbe.cyan.opacity(stark ? 0 : 0.5), lineWidth: 1))
-                .shadow(color: Farbe.cyan.opacity(stark ? 0.55 : 0), radius: 10)
-            Text(titel).font(.system(size: 9, weight: .semibold)).tracking(1.4).foregroundStyle(stark ? Farbe.cyan : Farbe.text2)
+        HStack(alignment: .center, spacing: 0) {
+            teil(MonitorBild(u: u), "CLIENT", stark: false)
+            Verbinder(u: u, text: "GET /github", farbe: Farbe.cyan).padding(.bottom, 24 * u)
+            teil(ServerBild(u: u), "PROXY", stark: true)
+            Verbinder(u: u, text: "Bearer ••••", farbe: Farbe.orange).padding(.bottom, 24 * u)
+            teil(GlobusBild(u: u), "API", stark: false)
         }
     }
-}
 
-struct Fluss: View {
-    var body: some View {
-        HStack(spacing: 6) {
-            Knoten(symbol: "desktopcomputer", titel: "CLIENT")
-            Datenpunkt(versatz: 0).frame(width: 52).padding(.bottom, 16)
-            Knoten(symbol: "lock.shield.fill", titel: "PROXY", stark: true)
-            Datenpunkt(versatz: 0.5).frame(width: 52).padding(.bottom, 16)
-            Knoten(symbol: "globe", titel: "API")
+    func teil<V: View>(_ v: V, _ titel: String, stark: Bool) -> some View {
+        VStack(spacing: 8 * u) {
+            v.frame(height: 92 * u)
+            if beschriftung {
+                Text(titel).font(.system(size: max(8, 10 * u), weight: .semibold)).tracking(1.6)
+                    .foregroundStyle(stark ? Farbe.cyan : Farbe.text2)
+            }
         }
     }
 }
@@ -308,10 +400,12 @@ struct Fluss: View {
 struct Marke: View {
     var body: some View {
         Text("PX")
-            .font(.system(size: 16, weight: .heavy, design: .rounded))
-            .foregroundStyle(Farbe.grund)
-            .frame(width: 40, height: 40)
-            .background(Abschraegung(ecke: 10).fill(LinearGradient(colors: [Farbe.cyan, Farbe.violett], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .shadow(color: Farbe.violett.opacity(0.6), radius: 9)
+            .font(.system(size: 17, weight: .heavy, design: .rounded))
+            .foregroundStyle(LinearGradient(colors: [Farbe.cyan, Farbe.violett], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .shadow(color: Farbe.cyan.opacity(0.6), radius: 5)
+            .frame(width: 42, height: 42)
+            .background(Abschraegung(ecke: 10).fill(LinearGradient(colors: [Color(hex: 0x17245B), Farbe.grund], startPoint: .top, endPoint: .bottom)))
+            .overlay(Abschraegung(ecke: 10).stroke(Farbe.cyan.opacity(0.6), lineWidth: 1))
+            .shadow(color: Farbe.violett.opacity(0.5), radius: 9)
     }
 }

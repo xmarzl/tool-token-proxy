@@ -9,7 +9,7 @@ APP="$BUILD/Token-Proxy.app"
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 clang -c -O2 -Wall -o "$BUILD/peer.o" peer.c
-swiftc -O -swift-version 5 -import-objc-header peer.h main.swift einstellungen.swift design.swift "$BUILD/peer.o" \
+swiftc -O -swift-version 5 -import-objc-header peer.h main.swift einstellungen.swift design.swift menuepanel.swift "$BUILD/peer.o" \
   -o "$BUILD/Token-Proxy" -framework AppKit -framework LocalAuthentication
 "$BUILD/Token-Proxy" --iconset "$BUILD/AppIcon.iconset"
 iconutil -c icns -o "$BUILD/AppIcon.icns" "$BUILD/AppIcon.iconset"

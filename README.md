@@ -1,23 +1,22 @@
 <p align="center">
-  <img src="docs/bilder/logo.png" alt="Token-Proxy" width="120">
+  <img src="docs/bilder/hero.png" alt="Token-Proxy: Deine KI nutzt API-Schlüssel. Sie sieht sie nie. Illustration mit Client, Proxy und API: Der Client ruft den Proxy ohne Schlüssel auf, der Proxy setzt den Schlüssel auf dem Weg zur API ein." width="100%">
 </p>
 
-<h1 align="center">Token-Proxy</h1>
+> [!IMPORTANT]
+> **Eine KI darf deine Passwörter nie sehen.**
+> Was ein KI-Agent lesen kann, steht in seinem Kontext: im Prompt, im Transkript, in Logs und in Antworten.
+> Token-Proxy hält deine API-Schlüssel dort heraus. Sie bleiben in 1Password oder Bitwarden und werden erst im Proxy eingesetzt.
 
 <p align="center">
-  <b>API-Schlüssel aus 1Password oder Bitwarden nutzen, ohne dass eine KI sie je zu sehen bekommt.</b><br>
-  Lokaler Proxy für macOS. Der Schlüssel verlässt den Passwortmanager nur im Speicher des Proxys.
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-5ee0ff?labelColor=0a1024">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-ohne%20Abh%C3%A4ngigkeiten-8b6cff?labelColor=0a1024">
+  <img alt="1Password und Bitwarden" src="https://img.shields.io/badge/1Password%20%C2%B7%20Bitwarden-3ddc97?labelColor=0a1024">
+  <img alt="Quelloffen" src="https://img.shields.io/badge/Quelloffen-PolyForm%20Noncommercial-ff9f43?labelColor=0a1024">
 </p>
 
-<p align="center">
-  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-blue">
-  <img alt="Swift" src="https://img.shields.io/badge/Swift-ohne%20Abh%C3%A4ngigkeiten-orange">
-  <img alt="Lizenz" src="https://img.shields.io/badge/Lizenz-PolyForm%20Noncommercial-lightgrey">
-</p>
+<img src="docs/bilder/trenner.png" alt="" width="100%">
 
----
-
-## Das Problem
+## Warum das wichtig ist
 
 KI-Agenten wie Claude Code, Skripte und Automationen brauchen Zugang zu APIs.
 Der übliche Weg legt den Schlüssel dorthin, wo die KI ihn lesen kann.
@@ -29,7 +28,9 @@ Der übliche Weg legt den Schlüssel dorthin, wo die KI ihn lesen kann.
 
 Was die KI lesen kann, landet im Kontext. Von dort kann es in Logs, Transkripten und Antworten auftauchen.
 
-## Die Lösung
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
+## So funktioniert es
 
 Die KI kennt nur eine Adresse. Den Schlüssel kennt nur der Proxy.
 
@@ -64,6 +65,8 @@ sequenceDiagram
 | Liste der Dienstnamen (`/_status`) | Master-Passwort und Session-Key |
 | Fehlercode bei Ablehnung | Inhalt des Tresors |
 
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## Schutz im Überblick
 
 | Bedrohung | Wirkung |
@@ -79,6 +82,8 @@ sequenceDiagram
 
 Jede Zeile lässt sich im Quellcode nachlesen (`quelle/main.swift`, `quelle/einstellungen.swift`).
 Die Grenzen stehen weiter unten ohne Beschönigung.
+
+<img src="docs/bilder/trenner.png" alt="" width="100%">
 
 ## Die Root-Datei
 
@@ -135,9 +140,12 @@ Was in der Config steht, ist kein Geheimnis. Sie darf lesbar sein.
 
 Das Beispiel ist erfunden. Eine echte Config enthält Dienstnamen und Verweise, nie Schlüsselwerte.
 
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## So sieht es aus
 
 Die Bilder sind die echten Ansichten der App, gezeichnet mit erfundenen Beispieldaten.
+Das Fenster ist dunkel im Stil eines Netzwerk-Werkzeugs.
 `werkzeuge/bilder-rendern.sh` erzeugt sie neu. Das Skript liest weder Config noch Log noch Passwortmanager.
 
 ### Einstellungen: Dienste und Verweise
@@ -152,7 +160,7 @@ Arten der Anmeldung: `bearer`, `basic`, `header:<Name>`, `query:<Name>`, `google
 
 ### Einstellungen sind gesperrt
 
-<img src="docs/bilder/einstellungen-gesperrt.png" alt="Gesperrtes Einstellungsfenster mit Fluss Client, Proxy, API, Knopf Mit Touch ID entsperren und Passwortfeld" width="780">
+<img src="docs/bilder/einstellungen-gesperrt.png" alt="Gesperrtes Einstellungsfenster mit Illustration von Client, Proxy und API, Knopf Mit Touch ID entsperren und Passwortfeld" width="780">
 
 Das Fenster öffnet nur nach Touch ID oder GUI-Passwort.
 Das Passwort liegt als PBKDF2-SHA256-Hash (300 000 Runden) in der Config.
@@ -165,14 +173,15 @@ Speichern schreibt die Config als root. macOS fragt dafür das Administrator-Pas
 
 ### Menüleiste
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/menueleiste-dunkel.png">
-  <img src="docs/bilder/menueleiste-hell.png" alt="Menü des Token-Proxy mit zwei aktiven Freigaben, Untermenü Widerrufen und den Einträgen Alle Freigaben widerrufen, Bitwarden sperren, Einstellungen, Log öffnen" width="620">
-</picture>
+<img src="docs/bilder/menueleiste.png" alt="Menü des Token-Proxy: Kopf mit Adresse 127.0.0.1:8700, zwei aktive Freigaben mit Restzeit, Dienstnamen und Knopf Widerrufen, darunter Einstellungen, Bitwarden sperren, Log öffnen, Update-Suche und Beenden" width="420">
 
-Das Menü ist ein Nachbau mit denselben Texten wie im Programm (`menuNeedsUpdate`).
-Es zeigt jede aktive Freigabe mit Restzeit.
-Ein Klick auf Widerrufen entzieht sie sofort.
+Ein Klick auf das Symbol öffnet dieses Panel.
+Es zeigt jede aktive Freigabe mit Anwendung, Diensten und Restzeit.
+Widerrufen entzieht eine Freigabe sofort.
+Das Panel liegt in einer festen Fensterebene über allen Programmfenstern.
+Rechtsklick oder Optionstaste öffnen das native macOS-Menü mit denselben Funktionen.
+
+<img src="docs/bilder/trenner.png" alt="" width="100%">
 
 ## Freigabe per Touch ID
 
@@ -190,6 +199,8 @@ Dialogtext:
 ```
 Claude Code · projekte/webshop für 10 min freizugeben (curl, github)
 ```
+
+<img src="docs/bilder/trenner.png" alt="" width="100%">
 
 ## Installation
 
@@ -226,6 +237,8 @@ Updates kommen über das Menü (Nach Updates suchen). Installiert wird nie still
 
 Ausführliche Doku: [`docs/NUTZUNG.md`](docs/NUTZUNG.md)
 
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## Dem Agenten den Weg zeigen
 
 In die Anweisungen des Agenten (zum Beispiel `CLAUDE.md`) gehört die Adresse, nie ein Schlüssel.
@@ -247,6 +260,8 @@ Das ist eine Regel im Agenten, kein harter Schutz (siehe Grenzen).
 }
 ```
 
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## Grenzen
 
 Der Proxy hält Schlüssel aus dem Kontext der KI heraus. Er macht eine KI nicht harmlos.
@@ -264,6 +279,8 @@ Der Proxy hält Schlüssel aus dem Kontext der KI heraus. Er macht eine KI nicht
 | Die Update-Prüfsumme liegt im selben Repo wie das Update. | Sie schützt vor kaputten Downloads, nicht vor einem gekaperten GitHub-Konto. | Updates von Hand per `git pull` und Selbstbau. |
 | Kein unabhängiges Audit. Getestet nur auf macOS 27 auf dem Rechner des Autors. | Fehler sind möglich. | Quellcode lesen. Probleme als Issue melden. |
 
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## Aufbau des Repos
 
 | Ordner | Inhalt |
@@ -276,7 +293,19 @@ Der Proxy hält Schlüssel aus dem Kontext der KI heraus. Er macht eine KI nicht
 
 Nie im Repo: `config.json` und alles mit Schlüsseln, Tokens oder Passwörtern (`.gitignore`).
 
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
+## Quelloffen und Spenden
+
+Der Quellcode ist öffentlich und für private Nutzung kostenlos.
+Wer Token-Proxy nützlich findet, freut sich über eine Spende.
+
+Marcell Dirbach · [marcelldirbach.de](https://marcelldirbach.de)
+
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## Lizenz
 
 PolyForm Noncommercial 1.0.0, siehe [`LICENSE`](LICENSE).
 Private und nichtkommerzielle Nutzung ist frei. Kommerzielle Nutzung braucht eine Absprache mit dem Autor.
+Der Quellcode ist einsehbar. Die Lizenz ist keine Open-Source-Lizenz im Sinne der OSI.

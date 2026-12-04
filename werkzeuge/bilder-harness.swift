@@ -29,79 +29,55 @@ struct Rahmen<Inhalt: View>: View {
     }
 }
 
-// MARK: - Menü der Menüleiste (nachgebaut, Texte wie in menuNeedsUpdate)
+// MARK: - README-Hero und Trennstreifen
 
-struct MenuZeile: View {
-    let text: String
-    var taste = ""
-    var grau = false
-    var aktiv = false
-    var pfeil = false
-
+struct HeroBild: View {
     var body: some View {
-        HStack(spacing: 0) {
-            Text(text).foregroundStyle(aktiv ? Color.white : (grau ? Color.secondary : Color.primary))
-            Spacer(minLength: 24)
-            if !taste.isEmpty { Text(taste).foregroundStyle(aktiv ? Color.white.opacity(0.85) : Color.secondary) }
-            if pfeil { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(aktiv ? Color.white : Color.secondary) }
+        ZStack {
+            Hintergrund()
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        Marke()
+                        Text("TOKEN-PROXY").font(.system(size: 13, weight: .semibold)).tracking(3).foregroundStyle(Farbe.text2)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Deine KI nutzt API-Schlüssel.").font(.system(size: 40, weight: .semibold)).foregroundStyle(Farbe.text)
+                        Text("Sie sieht sie nie.").font(.system(size: 60, weight: .heavy))
+                            .foregroundStyle(LinearGradient(colors: [Farbe.cyan, Farbe.violett], startPoint: .leading, endPoint: .trailing))
+                    }
+                    Text("Die Schlüssel bleiben in 1Password oder Bitwarden.\nDer Proxy setzt sie ein. Du gibst per Touch ID frei.")
+                        .font(.system(size: 17)).foregroundStyle(Farbe.text2).lineSpacing(4)
+                    HStack(spacing: 10) {
+                        Chip(text: "nicht im Prompt", farbe: Farbe.gruen)
+                        Chip(text: "nicht in .env", farbe: Farbe.gruen)
+                        Chip(text: "nicht im Log", farbe: Farbe.gruen)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(.leading, 64)
+                Spacer(minLength: 20)
+                Illustration(u: 1.05).padding(.trailing, 56)
+            }
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 10).padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: 5).fill(aktiv ? Color.accentColor : Color.clear))
-        .padding(.horizontal, 5)
+        .frame(width: 1280, height: 470)
+        .foregroundStyle(Farbe.text)
+        .environment(\.colorScheme, .dark)
     }
 }
 
-struct MenuFlaeche<Inhalt: View>: View {
-    let dunkel: Bool
-    let inhalt: Inhalt
+struct TrennerBild: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) { inhalt }
-            .padding(.vertical, 6)
-            .background(Color(nsColor: dunkel ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.96, alpha: 1)))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.gray.opacity(dunkel ? 0.5 : 0.3), lineWidth: 1))
-            .shadow(color: .black.opacity(dunkel ? 0.6 : 0.25), radius: 12, x: 0, y: 6)
-    }
-}
-
-struct Trenner: View {
-    var body: some View { Divider().padding(.vertical, 4).padding(.horizontal, 10) }
-}
-
-struct MenuBild: View {
-    let version: String
-    let dunkel: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            MenuFlaeche(dunkel: dunkel, inhalt: Group {
-                MenuZeile(text: "Token-Proxy · 127.0.0.1:8700", grau: true)
-                Trenner()
-                MenuZeile(text: "Claude Code · projekte/webshop · noch 8 min", aktiv: true, pfeil: true)
-                MenuZeile(text: "Python-Skript · noch 3 min", pfeil: true)
-                Trenner()
-                MenuZeile(text: "Alle Freigaben widerrufen")
-                MenuZeile(text: "Bitwarden sperren")
-                MenuZeile(text: "Einstellungen …", taste: "⌘,")
-                MenuZeile(text: "Log öffnen")
-                Trenner()
-                MenuZeile(text: "Version \(version) · aktuell", grau: true)
-                MenuZeile(text: "Nach Updates suchen …")
-                Trenner()
-                MenuZeile(text: "Token-Proxy beenden", taste: "⌘Q")
-            })
-            .frame(width: 350)
-            MenuFlaeche(dunkel: dunkel, inhalt: Group {
-                MenuZeile(text: "PID 41873 · github, notion", grau: true)
-                MenuZeile(text: "Widerrufen")
-            })
-            .frame(width: 230)
-            .padding(.top, 28)
+        ZStack {
+            Farbe.grund
+            HStack(spacing: 0) {
+                Rectangle().fill(LinearGradient(colors: [.clear, Farbe.cyan.opacity(0.8)], startPoint: .leading, endPoint: .trailing)).frame(height: 1.5)
+                Rectangle().fill(Farbe.cyan).frame(width: 9, height: 9).rotationEffect(.degrees(45)).shadow(color: Farbe.cyan, radius: 6).padding(.horizontal, 10)
+                Rectangle().fill(Farbe.violett).frame(width: 5, height: 5).rotationEffect(.degrees(45)).shadow(color: Farbe.violett, radius: 5).padding(.trailing, 10)
+                Rectangle().fill(LinearGradient(colors: [Farbe.violett.opacity(0.8), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 1.5)
+            }
         }
-        .padding(30)
-        .background(Color.clear)
+        .frame(width: 1280, height: 36)
     }
 }
 
@@ -182,9 +158,15 @@ MainActor.assumeIsolated {
     png(settings(0, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-dienste.png")
     png(settings(1, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-allgemein.png")
     png(settings(0, gesperrt: true), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-gesperrt.png")
-    for dunkel in [false, true] {
-        let s = dunkel ? "dunkel" : "hell"
-        png(MenuBild(version: VERS, dunkel: dunkel), groesse: CGSize(width: 350 + 6 + 230 + 60, height: 330), dunkel: dunkel,
-            datei: "\(AUS)/menueleiste-\(s).png")
-    }
+    png(HeroBild(), groesse: CGSize(width: 1280, height: 470), dunkel: true, datei: "\(AUS)/hero.png")
+    png(TrennerBild(), groesse: CGSize(width: 1280, height: 36), dunkel: true, datei: "\(AUS)/trenner.png")
+    var d = MenuDaten()
+    d.version = VERS
+    d.aktuell = true
+    d.freigaben = [
+        FreigabeZeile(id: "1", name: "Claude Code · projekte/webshop", dienste: ["github", "notion"], restMinuten: 8, anteil: 0.78, pid: 41873),
+        FreigabeZeile(id: "2", name: "python3 export.py", dienste: ["mailgun"], restMinuten: 3, anteil: 0.28, pid: 52017),
+    ]
+    let panel = MenuModell(daten: d)
+    png(MenuPanelAnsicht(m: panel), groesse: CGSize(width: 416, height: 570), dunkel: true, datei: "\(AUS)/menueleiste.png")
 }

@@ -254,7 +254,7 @@ struct EntsperrenAnsicht: View {
 
     var body: some View {
         VStack(spacing: 28) {
-            Fluss()
+            Illustration(u: 0.9)
             VStack(spacing: 16) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 30, weight: .medium))
@@ -269,7 +269,8 @@ struct EntsperrenAnsicht: View {
                 }
                 if biometrie {
                     Button { touchID() } label: { Label("Mit Touch ID entsperren", systemImage: "touchid") }
-                        .buttonStyle(KnopfStil(art: .primaer)).keyboardShortcut(.defaultAction)
+                        .buttonStyle(KnopfStil(art: .primaer))
+                        .keyboardShortcut(m.guiPasswort.isEmpty ? KeyboardShortcut.defaultAction : nil)
                 }
                 if !m.guiPasswort.isEmpty {
                     Eingabe(titel: "", text: $m.pw, prompt: "Passwort", geheim: true, breite: 260).onSubmit(passwortEntsperren)
@@ -384,13 +385,13 @@ struct DienstAnsicht: View {
                         Eingabe(titel: d.artTyp == "header:" ? "Header-Name" : "Parameter-Name", text: $d.artWert, mono: true)
                     }
                 }
-                ForEach(Array(d.schluessel.indices), id: \.self) { i in
-                    Karte(titel: schluesselTitel(d.artTyp)[safe: i] ?? "Schlüssel", symbol: "key.fill", akzent: Farbe.violett) {
-                        Eingabe(titel: "Schlüsselname", text: $d.schluessel[i].name, mono: true)
-                        Eingabe(titel: "Verweis", text: $d.schluessel[i].verweis, prompt: "op://Tresor/Eintrag/Feld", mono: true)
+                ForEach($d.schluessel) { $s in
+                    Karte(titel: schluesselTitel(d.artTyp)[safe: d.schluessel.firstIndex(where: { $0.id == s.id }) ?? 0] ?? "Schlüssel", symbol: "key.fill", akzent: Farbe.violett) {
+                        Eingabe(titel: "Schlüsselname", text: $s.name, mono: true)
+                        Eingabe(titel: "Verweis", text: $s.verweis, prompt: "op://Tresor/Eintrag/Feld", mono: true)
                         HStack(spacing: 12) {
                             Color.clear.frame(width: 128, height: 1)
-                            let a = anbieter(d.schluessel[i].verweis)
+                            let a = anbieter(s.verweis)
                             Chip(text: a.name, farbe: a.farbe)
                             Spacer(minLength: 0)
                         }
@@ -484,16 +485,54 @@ struct DienstEintrag: View {
     }
 }
 
+/// Zwei Zeilen unter dem Inhalt, wie in gibby: Name und Webseite, darunter der Hinweis auf Quellcode und Spenden.
+struct Fussleiste: View {
+    let version: String
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 0) {
+                Text("Token-Proxy – Version \(version) – Marcell Dirbach – ")
+                Verweis(text: "marcelldirbach.de", ziel: "https://marcelldirbach.de")
+            }
+            HStack(spacing: 0) {
+                Text("Quelloffen und privat kostenlos. Spenden sind willkommen! ")
+                Verweis(text: "Quellcode auf GitHub", ziel: PROJEKT_URL)
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(Farbe.text2)
+        .frame(maxWidth: .infinity).padding(.vertical, 8)
+        .overlay(alignment: .top) { Rectangle().fill(Farbe.linie.opacity(0.7)).frame(height: 1) }
+    }
+}
+
+struct Verweis: View {
+    let text: String
+    let ziel: String
+    @StateObject private var ueber = Ueber()
+
+    var body: some View {
+        Button { if let u = URL(string: ziel) { NSWorkspace.shared.open(u) } } label: {
+            Text(text).underline().foregroundStyle(ueber.an ? Farbe.cyan : Farbe.text)
+        }
+        .buttonStyle(.plain)
+        .onHover { h in
+            ueber.an = h
+            if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+    }
+}
+
 struct EinstellungsAnsicht: View {
     @ObservedObject var m: EinstellungsModell
 
     var body: some View {
         ZStack {
             Hintergrund()
-            if !m.entsperrt {
-                EntsperrenAnsicht(m: m)
-            } else {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if !m.entsperrt {
+                    EntsperrenAnsicht(m: m)
+                } else {
                     kopf
                     leiste
                     Rectangle().fill(Farbe.linie).frame(height: 1)
@@ -501,6 +540,7 @@ struct EinstellungsAnsicht: View {
                     Rectangle().fill(Farbe.linie).frame(height: 1)
                     fuss
                 }
+                Fussleiste(version: m.version)
             }
         }
         .foregroundStyle(Farbe.text)
@@ -516,7 +556,7 @@ struct EinstellungsAnsicht: View {
                 Text("LOKALER SCHLÜSSEL-PROXY").font(.system(size: 10, weight: .semibold)).tracking(1.6).foregroundStyle(Farbe.text2)
             }
             Spacer()
-            Fluss()
+            Illustration(u: 0.62)
         }
         .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 14)
     }
@@ -534,16 +574,23 @@ struct EinstellungsAnsicht: View {
 
     var fuss: some View {
         HStack(spacing: 10) {
-            if !m.meldung.isEmpty {
-                Chip(text: m.meldung, farbe: m.meldung.hasPrefix("Gespeichert") ? Farbe.gruen : Farbe.rot)
-            } else if m.geaendert {
+            if m.geaendert && (m.meldung.isEmpty || m.meldung.hasPrefix("Gespeichert")) {
                 Chip(text: "Ungespeicherte Änderungen", farbe: Farbe.orange)
+            } else if !m.meldung.isEmpty {
+                Chip(text: m.meldung, farbe: m.meldung.hasPrefix("Gespeichert") ? Farbe.gruen : Farbe.rot)
             }
             Spacer()
             Button("Verwerfen") { m.laden(); m.meldung = "" }.buttonStyle(KnopfStil()).disabled(!m.geaendert)
             Button("Speichern") { m.speichern() }.buttonStyle(KnopfStil(art: .primaer)).keyboardShortcut("s").disabled(!m.geaendert)
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
+    }
+
+    /// Binding über die ID: ein gelöschter Dienst lässt keinen veralteten Index zurück.
+    func dienstBinding(_ id: UUID) -> Binding<DienstZeile> {
+        Binding(
+            get: { m.dienste.first(where: { $0.id == id }) ?? DienstZeile(name: "", basis: "https://", artTyp: "bearer", artWert: "", schluessel: []) },
+            set: { neu in if let i = m.dienste.firstIndex(where: { $0.id == id }) { m.dienste[i] = neu } })
     }
 
     var dienstReiter: some View {
@@ -570,8 +617,8 @@ struct EinstellungsAnsicht: View {
             .background(Farbe.flaeche.opacity(0.45))
             Rectangle().fill(Farbe.linie).frame(width: 1)
             Group {
-                if let i = m.dienste.firstIndex(where: { $0.id == m.auswahl }) {
-                    DienstAnsicht(d: $m.dienste[i], port: m.port)
+                if let id = m.auswahl, m.dienste.contains(where: { $0.id == id }) {
+                    DienstAnsicht(d: dienstBinding(id), port: m.port).id(id)
                 } else {
                     Color.clear
                 }
@@ -598,14 +645,14 @@ final class EinstellungsFenster: NSObject, NSWindowDelegate {
         modell.meldung = ""
         modell.sperrFehler = ""
         modell.laden()
-        let f = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+        let f = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 720),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         f.title = "Token-Proxy Einstellungen"
         f.titlebarAppearsTransparent = true
         f.titleVisibility = .hidden
         f.appearance = NSAppearance(named: .darkAqua)
         f.backgroundColor = Farbe.grundNS
-        f.minSize = NSSize(width: 820, height: 560)
+        f.minSize = NSSize(width: 820, height: 600)
         f.contentView = NSHostingView(rootView: EinstellungsAnsicht(m: modell))
         f.isReleasedWhenClosed = false
         f.delegate = self

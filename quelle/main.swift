@@ -20,6 +20,8 @@ let HOST = "127.0.0.1"
 // Config und Programm gehören root. Der Benutzer (und damit Claude) kann beides nicht ändern.
 let CONFIG_PFAD = "/Library/Application Support/token-proxy/config.json"
 let LOG_PFAD = NSString(string: "~/Library/Logs/token-proxy.log").expandingTildeInPath
+let LOG_MAX_BYTES = 5_000_000
+let LOG_ENDE_BYTES = 200_000  // „Log öffnen“ zeigt nur diesen Teil vom Ende
 let SPERRE_SEKUNDEN = 60.0   // nach Ablehnung kein neuer Dialog für dieselbe Anwendung
 let DIALOG_SEKUNDEN = 120.0  // Touch-ID-Dialog schließt danach als abgelehnt
 
@@ -98,6 +100,11 @@ func log(_ text: String) {
     logLock.lock()
     defer { logLock.unlock() }
     let zeile = Data("\(zeitFormat.string(from: Date())) \(text)\n".utf8)
+    // Ab 5 MB wird das Log ausgelagert (token-proxy.log.1), sonst hängt jedes Öffnen.
+    if let groesse = (try? FileManager.default.attributesOfItem(atPath: LOG_PFAD))?[.size] as? Int, groesse > LOG_MAX_BYTES {
+        try? FileManager.default.removeItem(atPath: LOG_PFAD + ".1")
+        try? FileManager.default.moveItem(atPath: LOG_PFAD, toPath: LOG_PFAD + ".1")
+    }
     if let h = FileHandle(forWritingAtPath: LOG_PFAD) {
         h.seekToEndOfFile()
         h.write(zeile)
@@ -947,7 +954,7 @@ func glyphPfad(_ zeichen: String, _ font: CTFont) -> CGPath {
 }
 
 /// Zeichnet P und X ineinander. `luecke` nil = Kontur um das X ausstanzen (Template), sonst in dieser Farbe.
-func pxZeichnen(_ ctx: CGContext, _ rect: CGRect, p farbeP: CGColor, x farbeX: CGColor, luecke: CGColor?) {
+func pxZeichnen(_ ctx: CGContext, _ rect: CGRect, p farbeP: CGColor, x farbeX: CGColor, luecke: CGColor?, verlaufX: [CGColor]? = nil, glanz: CGColor? = nil) {
     let groesse = rect.height / 0.72
     let font = NSFont.systemFont(ofSize: groesse, weight: .heavy) as CTFont
     let p = glyphPfad("P", font), x = glyphPfad("X", font)
@@ -970,9 +977,18 @@ func pxZeichnen(_ ctx: CGContext, _ rect: CGRect, p farbeP: CGColor, x farbeX: C
     if let l = luecke { ctx.setStrokeColor(l) } else { ctx.setBlendMode(.clear) }
     ctx.strokePath()
     ctx.setBlendMode(.normal)
+    if let g = glanz { ctx.setShadow(offset: .zero, blur: groesse * 0.07, color: g) }
     ctx.addPath(xp)
-    ctx.setFillColor(farbeX)
-    ctx.fillPath()
+    if let farben = verlaufX, let verlauf = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: farben as CFArray, locations: nil) {
+        ctx.saveGState()
+        ctx.clip()
+        let b = xp.boundingBoxOfPath
+        ctx.drawLinearGradient(verlauf, start: CGPoint(x: b.minX, y: b.maxY), end: CGPoint(x: b.maxX, y: b.minY), options: [])
+        ctx.restoreGState()
+    } else {
+        ctx.setFillColor(farbeX)
+        ctx.fillPath()
+    }
     ctx.restoreGState()
 }
 
@@ -991,19 +1007,56 @@ func iconsetSchreiben(_ ordner: String) {
     try? FileManager.default.createDirectory(atPath: ordner, withIntermediateDirectories: true)
     let groessen = [("16x16", 16), ("16x16@2x", 32), ("32x32", 32), ("32x32@2x", 64), ("128x128", 128),
                     ("128x128@2x", 256), ("256x256", 256), ("256x256@2x", 512), ("512x512", 512), ("512x512@2x", 1024)]
-    let grund = CGColor(srgbRed: 0.11, green: 0.15, blue: 0.21, alpha: 1)
-    let weiss = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    let akzent = CGColor(srgbRed: 0.33, green: 0.85, blue: 0.62, alpha: 1)
+    // Dunkles Indigo mit Cyan und Violett wie die Oberfläche (quelle/design.swift)
+    let grundOben = CGColor(srgbRed: 0x17 / 255, green: 0x24 / 255, blue: 0x58 / 255, alpha: 1)
+    let grundUnten = CGColor(srgbRed: 0x08 / 255, green: 0x0D / 255, blue: 0x22 / 255, alpha: 1)
+    let weiss = CGColor(srgbRed: 0xE8 / 255, green: 0xEE / 255, blue: 0xFB / 255, alpha: 1)
+    let cyan = CGColor(srgbRed: 0x5E / 255, green: 0xE0 / 255, blue: 0xFF / 255, alpha: 1)
+    let violett = CGColor(srgbRed: 0x8B / 255, green: 0x6C / 255, blue: 0xFF / 255, alpha: 1)
     for (name, px) in groessen {
         let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let s = CGFloat(px)
         let flaeche = CGRect(x: s * 0.1, y: s * 0.1, width: s * 0.8, height: s * 0.8)
-        ctx.addPath(CGPath(roundedRect: flaeche, cornerWidth: s * 0.18, cornerHeight: s * 0.18, transform: nil))
-        ctx.setFillColor(grund)
-        ctx.fillPath()
-        pxZeichnen(ctx, flaeche.insetBy(dx: s * 0.12, dy: s * 0.22), p: weiss, x: akzent, luecke: grund)
+        let kachel = CGPath(roundedRect: flaeche, cornerWidth: s * 0.18, cornerHeight: s * 0.18, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(kachel)
+        ctx.clip()
+        if let v = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [grundOben, grundUnten] as CFArray, locations: nil) {
+            ctx.drawLinearGradient(v, start: CGPoint(x: flaeche.midX, y: flaeche.maxY), end: CGPoint(x: flaeche.midX, y: flaeche.minY), options: [])
+        }
+        // Raster wie im Fenster
+        ctx.setStrokeColor(CGColor(srgbRed: 0.37, green: 0.88, blue: 1, alpha: 0.06))
+        ctx.setLineWidth(max(1, s * 0.004))
+        let schritt = flaeche.width / 8
+        for i in 1..<8 {
+            ctx.move(to: CGPoint(x: flaeche.minX + schritt * CGFloat(i), y: flaeche.minY))
+            ctx.addLine(to: CGPoint(x: flaeche.minX + schritt * CGFloat(i), y: flaeche.maxY))
+            ctx.move(to: CGPoint(x: flaeche.minX, y: flaeche.minY + schritt * CGFloat(i)))
+            ctx.addLine(to: CGPoint(x: flaeche.maxX, y: flaeche.minY + schritt * CGFloat(i)))
+        }
+        ctx.strokePath()
+        // Violetter Schein oben rechts
+        if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                              colors: [CGColor(srgbRed: 0.55, green: 0.42, blue: 1, alpha: 0.38), CGColor(srgbRed: 0.55, green: 0.42, blue: 1, alpha: 0)] as CFArray, locations: nil) {
+            ctx.drawRadialGradient(g, startCenter: CGPoint(x: flaeche.maxX, y: flaeche.maxY), startRadius: 0,
+                                   endCenter: CGPoint(x: flaeche.maxX, y: flaeche.maxY), endRadius: flaeche.width * 0.8, options: [])
+        }
+        ctx.restoreGState()
+        // Cyan-Rahmen und Eckmarke oben links
+        ctx.addPath(kachel)
+        ctx.setStrokeColor(CGColor(srgbRed: 0.37, green: 0.88, blue: 1, alpha: 0.55))
+        ctx.setLineWidth(max(1, s * 0.012))
+        ctx.strokePath()
+        ctx.setStrokeColor(cyan)
+        ctx.setLineWidth(max(1.5, s * 0.022))
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: flaeche.minX + s * 0.17, y: flaeche.maxY - s * 0.045))
+        ctx.addLine(to: CGPoint(x: flaeche.minX + s * 0.045, y: flaeche.maxY - s * 0.17))
+        ctx.strokePath()
+        pxZeichnen(ctx, flaeche.insetBy(dx: s * 0.12, dy: s * 0.22), p: weiss, x: cyan, luecke: grundUnten,
+                   verlaufX: [cyan, violett], glanz: CGColor(srgbRed: 0.37, green: 0.88, blue: 1, alpha: 0.7))
         let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
         try? rep.representation(using: .png, properties: [:])?
             .write(to: URL(fileURLWithPath: "\(ordner)/icon_\(name).png"))
@@ -1237,6 +1290,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     var server: Server?
     var portFehler: String?
+    var nativesMenu: NSMenu?              // Rückfall: Rechtsklick oder Optionstaste auf das Symbol
+    var menuPanel: MenuPanelSteuerung?    // Linksklick: Panel im Proxy-Design
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.environment["TOKEN_PROXY_PORT"] == nil, let id = Bundle.main.bundleIdentifier {
@@ -1258,7 +1313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        statusItem.menu = menu
+        nativesMenu = menu
+        menuPanel = MenuPanelSteuerung(app: self)
         starten()
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { UPDATE.pruefen() }
         Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in UPDATE.pruefen() }
@@ -1401,7 +1457,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func einstellungenOeffnen() { EINSTELLUNGEN.zeigen() }
 
-    @objc func logOeffnen() { NSWorkspace.shared.open(URL(fileURLWithPath: LOG_PFAD)) }
+    @objc func logOeffnen() {
+        // Nur das Ende in eine kleine Datei kopieren: die volle Datei hängt Console und TextEdit.
+        let ziel = LOG_PFAD.replacingOccurrences(of: ".log", with: "-ende.log")
+        guard let h = FileHandle(forReadingAtPath: LOG_PFAD) else { return }
+        let groesse = h.seekToEndOfFile()
+        let start = groesse > UInt64(LOG_ENDE_BYTES) ? groesse - UInt64(LOG_ENDE_BYTES) : 0
+        h.seek(toFileOffset: start)
+        var daten = h.readDataToEndOfFile()
+        try? h.close()
+        if start > 0, let nl = daten.firstIndex(of: 0x0A) { daten = daten.subdata(in: daten.index(after: nl)..<daten.endIndex) }
+        guard (try? daten.write(to: URL(fileURLWithPath: ziel))) != nil else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: ziel))
+    }
 
     @objc func beenden() {
         log("beendet über Menü")
