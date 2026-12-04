@@ -185,6 +185,37 @@ struct AblaufBild: View {
 
 // MARK: - Beispieldaten
 
+let DEMO_SESSIONS: [FreigabeZeile] = [
+    FreigabeZeile(id: "1", name: "Claude Code · projekte/webshop", dienste: ["github", "notion"], restMinuten: 8, anteil: 0.78, pid: 41873),
+    FreigabeZeile(id: "2", name: "Claude Code · kunden/portal", dienste: ["mailgun"], restMinuten: 6, anteil: 0.58, pid: 43120),
+    FreigabeZeile(id: "3", name: "python3 export.py", dienste: ["bing", "github"], restMinuten: 3, anteil: 0.28, pid: 52017),
+    FreigabeZeile(id: "4", name: "node sync.js", dienste: ["notion"], restMinuten: 2, anteil: 0.18, pid: 53940),
+    FreigabeZeile(id: "5", name: "Terminal", dienste: ["searchconsole"], restMinuten: 1, anteil: 0.08, pid: 54411),
+]
+
+let DEMO_LOG: [String] = [
+    "2026-12-04 21:58:12 Touch ID angefragt: Claude Code · projekte/webshop (PID 41873, curl, github)",
+    "2026-12-04 21:58:15 Freigabe: Claude Code · projekte/webshop (PID 41873) für 10 min",
+    "2026-12-04 21:58:16 Passwortmanager: 1 Wert(e) in 1.2 s",
+    "2026-12-04 21:58:17 GET github/user -> 200 (Claude Code · projekte/webshop)",
+    "2026-12-04 21:58:41 Passwortmanager: 1 Wert(e) in 0.9 s",
+    "2026-12-04 21:58:42 GET github/repos/demo/shop/issues -> 200 (Claude Code · projekte/webshop)",
+    "2026-12-04 21:59:03 Passwortmanager: 1 Wert(e) in 1.0 s",
+    "2026-12-04 21:59:04 GET notion/v1/pages/abc -> 404 (Claude Code · projekte/webshop)",
+    "2026-12-04 21:59:30 Touch ID angefragt: python3 export.py (PID 52017, python3, bing)",
+    "2026-12-04 21:59:33 Freigabe: python3 export.py (PID 52017) für 10 min",
+    "2026-12-04 21:59:34 GET bing/webmaster/api.svc/json/GetQueryStats -> 200 (python3 export.py)",
+    "2026-12-04 22:00:08 GET github/repos/demo/shop/pulls -> 200 (Claude Code · projekte/webshop)",
+    "2026-12-04 22:01:19 GET notion/v1/search -> 502 (Claude Code · projekte/webshop)",
+    "2026-12-04 22:01:44 GET github/user/emails -> 200 (Claude Code · projekte/webshop)",
+]
+
+@MainActor func demoSessions() -> SessionsModell {
+    let m = SessionsModell(ladeSessions: { DEMO_SESSIONS }, ladeLog: { DEMO_LOG }, widerrufen: { _ in })
+    m.aktualisieren()
+    return m
+}
+
 @MainActor func demoModell(reiter: Int, gesperrt: Bool) -> EinstellungsModell {
     let m = EinstellungsModell()
     func dienst(_ n: String, _ basis: String, _ typ: String, _ wert: String, _ s: [(String, String)]) -> DienstZeile {
@@ -208,6 +239,9 @@ struct AblaufBild: View {
     m.sitzungMinuten = "30"
     m.guiPasswort = "pbkdf2-sha256$300000$demo$demo"
     m.version = VERS
+    m.bwAktiv = true
+    m.opAktiv = true
+    m.sessions = demoSessions()
     m.meldung = gesperrt ? "" : "Gespeichert."
     m.stand = m.dienste
     m.allgemeinStand = m.allgemein
@@ -263,13 +297,18 @@ MainActor.assumeIsolated {
     png(HeroBild(), groesse: CGSize(width: 1280, height: 470), dunkel: true, datei: "\(AUS)/hero.png")
     png(TrennerBild(), groesse: CGSize(width: 1280, height: 36), dunkel: true, datei: "\(AUS)/trenner.png")
     png(AblaufBild(), groesse: CGSize(width: 1280, height: 790), dunkel: true, datei: "\(AUS)/ablauf.png")
+    png(settings(2, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-sessions.png")
+    let logModell = LogModell(ladeLog: { DEMO_LOG })
+    logModell.aktualisieren()
+    png(Rahmen(dunkel: true, inhalt: LogFensterAnsicht(m: logModell, version: VERS)
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 30) }
+            .frame(width: 920, height: 640)),
+        groesse: CGSize(width: 920 + 56, height: 640 + 56), dunkel: true, datei: "\(AUS)/log.png")
     var d = MenuDaten()
     d.version = VERS
     d.aktuell = true
-    d.freigaben = [
-        FreigabeZeile(id: "1", name: "Claude Code · projekte/webshop", dienste: ["github", "notion"], restMinuten: 8, anteil: 0.78, pid: 41873),
-        FreigabeZeile(id: "2", name: "python3 export.py", dienste: ["mailgun"], restMinuten: 3, anteil: 0.28, pid: 52017),
-    ]
+    d.bitwardenAktiv = true
+    d.freigaben = DEMO_SESSIONS
     let panel = MenuModell(daten: d)
-    png(MenuPanelAnsicht(m: panel), groesse: CGSize(width: 416, height: 570), dunkel: true, datei: "\(AUS)/menueleiste.png")
+    png(MenuPanelAnsicht(m: panel, mitSchatten: true), groesse: CGSize(width: 460, height: 720), dunkel: true, datei: "\(AUS)/menueleiste.png")
 }

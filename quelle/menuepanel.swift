@@ -26,6 +26,7 @@ struct MenuDaten: Equatable {
     var aktuell: Bool = false
     var updateTitel: String? = nil
     var updateLaeuft: Bool = false
+    var bitwardenAktiv: Bool = false
 }
 
 struct MenuAktionen {
@@ -34,6 +35,7 @@ struct MenuAktionen {
     var bitwardenSperren: () -> Void = {}
     var einstellungen: () -> Void = {}
     var logOeffnen: () -> Void = {}
+    var sessions: () -> Void = {}
     var update: () -> Void = {}
     var suchen: () -> Void = {}
     var beenden: () -> Void = {}
@@ -41,7 +43,6 @@ struct MenuAktionen {
 
 final class MenuModell: ObservableObject {
     @Published var daten: MenuDaten
-    @Published var maxListe: CGFloat = 252   // je nach Bildschirmhöhe kleiner
     var aktionen: MenuAktionen
     var schliessen: () -> Void = {}
 
@@ -93,40 +94,28 @@ struct FreigabeKarte: View {
     let widerrufen: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(f.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 4) {
-                        ForEach(Array(f.dienste.prefix(3)), id: \.self) { d in
-                            Text(d).font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.violett)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(Farbe.violett.opacity(0.14)))
-                        }
-                        if f.dienste.count > 3 {
-                            Text("+\(f.dienste.count - 3)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2)
-                        }
-                        Text("PID " + String(f.pid)).font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2.opacity(0.7))
-                    }
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(f.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
-                VStack(alignment: .trailing, spacing: 6) {
-                    Text("noch \(f.restMinuten) min").font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
-                    Button("Widerrufen", action: widerrufen)
-                        .buttonStyle(KnopfStil(art: .gefahr, klein: true))
-                }
+                Text("noch \(f.restMinuten) min").font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
             }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Farbe.erhoeht)
-                    Capsule().fill(LinearGradient(colors: [Farbe.cyan, Farbe.violett], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(4, g.size.width * min(1, max(0, f.anteil))))
-                        .shadow(color: Farbe.cyan.opacity(0.5), radius: 3)
+            HStack(spacing: 4) {
+                ForEach(Array(f.dienste.prefix(3)), id: \.self) { d in
+                    Text(d).font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.violett)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Farbe.violett.opacity(0.14)))
                 }
+                if f.dienste.count > 3 {
+                    Text("+\(f.dienste.count - 3)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2)
+                }
+                Text("PID " + String(f.pid)).font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2.opacity(0.7))
+                Spacer(minLength: 4)
+                Button("Widerrufen", action: widerrufen).buttonStyle(KnopfStil(art: .gefahr, klein: true))
             }
-            .frame(height: 4)
+            Fortschritt(anteil: f.anteil)
         }
-        .padding(11)
+        .padding(.horizontal, 11).padding(.vertical, 9)
         .background(Abschraegung(ecke: 9).fill(Farbe.flaeche))
         .overlay(Abschraegung(ecke: 9).stroke(Farbe.linie, lineWidth: 1))
     }
@@ -134,6 +123,7 @@ struct FreigabeKarte: View {
 
 struct MenuPanelAnsicht: View {
     @ObservedObject var m: MenuModell
+    var mitSchatten = false   // nur für Bilder: im echten Panel zeichnet das Fenster den Schatten
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -144,7 +134,9 @@ struct MenuPanelAnsicht: View {
             VStack(spacing: 1) {
                 PanelZeile(symbol: "gearshape.fill", titel: "Einstellungen …", taste: "⌘,") { m.tun(m.aktionen.einstellungen) }
                     .keyboardShortcut(",")
-                PanelZeile(symbol: "key.horizontal.fill", titel: "Bitwarden sperren") { m.tun(m.aktionen.bitwardenSperren) }
+                if m.daten.bitwardenAktiv {
+                    PanelZeile(symbol: "key.horizontal.fill", titel: "Bitwarden sperren") { m.tun(m.aktionen.bitwardenSperren) }
+                }
                 PanelZeile(symbol: "doc.text.magnifyingglass", titel: "Log öffnen") { m.tun(m.aktionen.logOeffnen) }
             }
             .padding(6)
@@ -179,8 +171,8 @@ struct MenuPanelAnsicht: View {
         .clipShape(Abschraegung(ecke: 14))
         .overlay(Abschraegung(ecke: 14).stroke(Farbe.linie, lineWidth: 1))
         .overlay(alignment: .topLeading) { Eckmarke(farbe: Farbe.cyan) }
-        .shadow(color: .black.opacity(0.55), radius: 16, x: 0, y: 8)
-        .padding(EdgeInsets(top: 4, leading: 18, bottom: 26, trailing: 18))
+        .shadow(color: .black.opacity(mitSchatten ? 0.5 : 0), radius: 22, x: 0, y: 10)
+        .padding(EdgeInsets(top: 4, leading: mitSchatten ? 40 : 6, bottom: mitSchatten ? 50 : 8, trailing: mitSchatten ? 40 : 6))
         .foregroundStyle(Farbe.text)
         .tint(Farbe.cyan)
         .environment(\.colorScheme, .dark)
@@ -218,14 +210,15 @@ struct MenuPanelAnsicht: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             } else {
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(m.daten.freigaben) { f in
-                            FreigabeKarte(f: f) { m.tun { m.aktionen.widerrufen(f.id) } }
-                        }
+                VStack(spacing: 8) {
+                    ForEach(Array(m.daten.freigaben.prefix(3))) { f in
+                        FreigabeKarte(f: f) { m.tun { m.aktionen.widerrufen(f.id) } }
                     }
                 }
-                .frame(height: min(CGFloat(m.daten.freigaben.count) * 84, m.maxListe))
+                PanelZeile(symbol: "list.bullet.rectangle.fill",
+                           titel: m.daten.freigaben.count > 3 ? "Weitere anzeigen (+\(m.daten.freigaben.count - 3))" : "Sessions und Log anzeigen") {
+                    m.tun(m.aktionen.sessions)
+                }
             }
             PanelZeile(symbol: "xmark.shield.fill", titel: "Alle Freigaben widerrufen", gefahr: true) { m.tun(m.aktionen.alleWiderrufen) }
                 .disabled(m.daten.freigaben.isEmpty)
@@ -259,6 +252,7 @@ final class MenuPanelSteuerung: NSObject {
             bitwardenSperren: { app.tresorSperren() },
             einstellungen: { app.einstellungenOeffnen() },
             logOeffnen: { app.logOeffnen() },
+            sessions: { app.sessionsOeffnen() },
             update: { app.updateSeite() },
             suchen: { app.updateSuchen() },
             beenden: { app.beenden() })
@@ -291,20 +285,14 @@ final class MenuPanelSteuerung: NSObject {
     }
 
     private func daten() -> MenuDaten {
-        let k = try? Konfig.laden()
-        let gesamt = max(1, (k?.freigabeMinuten ?? 10) * 60)
-        let zeilen = FREIGABEN.liste().map { e -> FreigabeZeile in
-            let rest = e.bis.timeIntervalSinceNow
-            return FreigabeZeile(id: e.app.schluessel, name: e.app.name, dienste: e.dienste.sorted(),
-                                 restMinuten: max(1, Int((rest / 60).rounded(.up))), anteil: rest / gesamt, pid: e.app.pid)
-        }
         var d = MenuDaten()
         d.adresse = app.portFehler ?? "\(HOST):\(app.server?.port ?? 0)"
         d.portFehler = app.portFehler != nil
-        d.freigaben = zeilen
+        d.freigaben = freigabeZeilen()
         d.version = VERSION_INSTALLIERT
         d.aktuell = UPDATE.zuletzt != nil && UPDATE.neueVersion == nil
         d.updateLaeuft = SELBSTUPDATE.istLaufend
+        d.bitwardenAktiv = bitwardenSichtbar()
         if let neu = UPDATE.neueVersion {
             d.updateTitel = SelbstUpdate.moeglich ? "Update \(neu) installieren …" : "Update \(neu) verfügbar (installiert \(VERSION_INSTALLIERT)) …"
         }
@@ -314,8 +302,6 @@ final class MenuPanelSteuerung: NSObject {
     private func oeffnen() {
         schliessen()
         guard let button = app.statusItem.button, let fensterBS = button.window else { return }
-        let sichtbarHoehe = (fensterBS.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        modell.maxListe = max(100, min(252, sichtbarHoehe - 440))
         modell.daten = daten()
         let h = NSHostingView(rootView: MenuPanelAnsicht(m: modell))
         h.layoutSubtreeIfNeeded()
@@ -324,7 +310,7 @@ final class MenuPanelSteuerung: NSObject {
         p.level = .popUpMenu
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = false
+        p.hasShadow = true   // weicher Systemschatten, folgt der Form des Panels
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.contentView = h
@@ -333,6 +319,7 @@ final class MenuPanelSteuerung: NSObject {
         platzieren(p, button: button, fensterBS: fensterBS)
         p.orderFrontRegardless()
         p.makeKey()
+        DispatchQueue.main.async { p.invalidateShadow() }
         log("Menü geöffnet (Panel)")
 
         monitore.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
@@ -366,6 +353,7 @@ final class MenuPanelSteuerung: NSObject {
         let x = min(max(r.midX - groesse.width / 2, sichtbar.minX + 2), sichtbar.maxX - groesse.width - 2)
         let y = max(r.minY - groesse.height, sichtbar.minY)
         p.setFrame(NSRect(x: x, y: y, width: groesse.width, height: groesse.height), display: true)
+        p.invalidateShadow()
     }
 
     private func aktualisieren() {

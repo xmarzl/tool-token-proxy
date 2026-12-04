@@ -208,3 +208,15 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Der Proxy holt je Anfrage ein Token per `client_credentials` bei `https://api.helpscout.net/v2/oauth2/token`.
 - Ruft ein Skript selbst `/<dienst>/v2/oauth2/token` auf, antwortet der Proxy mit dem Platzhalter `token-proxy`.
 - Bestehende HelpScout-Skripte laufen damit ohne Umbau.
+
+## Passwortmanager ein- und ausschalten (ab 2.7)
+- Schalter `bitwarden_aktiv` und `onepassword_aktiv` in `config.json`, im Reiter Allgemein als „1Password verwenden“ und „Bitwarden verwenden“.
+- Ohne Schalter gilt ein Passwortmanager als aktiv, wenn sein Programm existiert und mindestens ein Verweis (`bw://` oder `op://`) ihn nutzt.
+- Ausgeschaltet: Der Menüeintrag „Bitwarden sperren“ fehlt. Dienste mit Verweis auf ihn antworten mit 503 „… ist in den Einstellungen von Token-Proxy ausgeschaltet“.
+
+## Aktive Sessions und Log (ab 2.7)
+- Menü: Panel zeigt die 3 jüngsten Freigaben. „Weitere anzeigen“ öffnet das Sessions-Fenster. Dasselbe steht in den Einstellungen im Reiter „Aktive Sessions“.
+- Das Sessions-Fenster ist nur lesend. Widerrufen geht dort je Session.
+- Log je Session: Zeilen, die den Anwendungsnamen enthalten (zwei Sessions im selben Ordner teilen sich den Namen).
+- „Log öffnen“ zeigt das Ende der Logdatei im eigenen Fenster (letzte 200 KB). Die volle Datei wird nie geladen.
+- Menü-Panel: Linksklick. Rechtsklick oder Optionstaste öffnen das native Menü.

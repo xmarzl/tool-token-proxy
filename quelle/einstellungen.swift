@@ -124,6 +124,11 @@ final class EinstellungsModell: ObservableObject {
     @Published var sperrFehler = ""
     @Published var reiter = 0
     @Published var version = VERSION_INSTALLIERT
+    @Published var bwAktiv = false
+    @Published var opAktiv = false
+    private var bwStandard = false, opStandard = false          // was ohne Schalter gelten würde
+    private var bwSchalter = false, opSchalter = false          // Schalter steht schon in der Config
+    var sessions = SessionsModell.echt()
     let geschuetzt = Konfig.geschuetzt()
 
     private var roh: [String: Any] = [:]
@@ -133,7 +138,7 @@ final class EinstellungsModell: ObservableObject {
     var geaendert: Bool { dienste != stand || allgemeinGeaendert }
     private var allgemeinStand: [String] = []
     private var allgemein: [String] {
-        [port, freigabeMinuten, "\(freigabeGleitend)", "\(updatePruefung)", opPfad, bwPfad, sitzungMinuten]
+        [port, freigabeMinuten, "\(freigabeGleitend)", "\(updatePruefung)", opPfad, bwPfad, sitzungMinuten, "\(bwAktiv)", "\(opAktiv)"]
     }
     private var allgemeinGeaendert: Bool { allgemein != allgemeinStand }
 
@@ -165,6 +170,12 @@ final class EinstellungsModell: ObservableObject {
         updatePruefung = j["update_pruefung"] as? Bool ?? true
         opPfad = j["op"] as? String ?? "/opt/homebrew/bin/op"
         bwPfad = j["bw"] as? String ?? "/opt/homebrew/bin/bw"
+        bwStandard = anbieterAktiv(nil, refs: refs, praefix: "bw://", programm: bwPfad)
+        opStandard = anbieterAktiv(nil, refs: refs, praefix: "op://", programm: opPfad)
+        bwSchalter = j["bitwarden_aktiv"] is Bool
+        opSchalter = j["onepassword_aktiv"] is Bool
+        bwAktiv = anbieterAktiv(j["bitwarden_aktiv"], refs: refs, praefix: "bw://", programm: bwPfad)
+        opAktiv = anbieterAktiv(j["onepassword_aktiv"], refs: refs, praefix: "op://", programm: opPfad)
         sitzungMinuten = Self.zahl(j["sitzung_minuten"], 30)
         guiPasswort = j["gui_passwort"] as? String ?? ""
         allgemeinStand = allgemein
@@ -215,6 +226,9 @@ final class EinstellungsModell: ObservableObject {
         j["update_pruefung"] = updatePruefung
         j["op"] = opPfad
         j["bw"] = bwPfad
+        // Den Schalter nur festschreiben, wenn er schon stand oder bewusst umgelegt wurde.
+        if bwSchalter || bwAktiv != bwStandard { j["bitwarden_aktiv"] = bwAktiv }
+        if opSchalter || opAktiv != opStandard { j["onepassword_aktiv"] = opAktiv }
         j["sitzung_minuten"] = Double(sitzungMinuten.replacingOccurrences(of: ",", with: ".")) ?? 30
         if let p = passwort { j["gui_passwort"] = p }
         return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -430,9 +444,13 @@ struct AllgemeinAnsicht: View {
                         Toggle("Nach Updates suchen", isOn: $m.updatePruefung).toggleStyle(SchalterStil())
                     }
                     Karte(titel: "Passwortmanager", symbol: "key.horizontal.fill", akzent: Farbe.violett) {
-                        Eingabe(titel: "1Password-CLI", text: $m.opPfad, mono: true)
-                        Eingabe(titel: "Bitwarden-CLI", text: $m.bwPfad, mono: true)
-                        Eingabe(titel: "Bitwarden-Sitzung in Minuten", text: $m.sitzungMinuten, mono: true)
+                        Toggle("1Password verwenden", isOn: $m.opAktiv).toggleStyle(SchalterStil())
+                        if m.opAktiv { Eingabe(titel: "1Password-CLI", text: $m.opPfad, mono: true) }
+                        Toggle("Bitwarden verwenden", isOn: $m.bwAktiv).toggleStyle(SchalterStil())
+                        if m.bwAktiv {
+                            Eingabe(titel: "Bitwarden-CLI", text: $m.bwPfad, mono: true)
+                            Eingabe(titel: "Bitwarden-Sitzung in Minuten", text: $m.sitzungMinuten, mono: true)
+                        }
                     }
                 }
                 Karte(titel: m.guiPasswort.isEmpty ? "GUI-Passwort anlegen" : "GUI-Passwort ändern", symbol: "lock.fill", akzent: Farbe.gruen) {
@@ -485,19 +503,24 @@ struct DienstEintrag: View {
     }
 }
 
-/// Zwei Zeilen unter dem Inhalt, wie in gibby: Name und Webseite, darunter der Hinweis auf Quellcode und Spenden.
+let SITE_URL = "https://marcelldirbach.de"
+/// PayPal-Spende an info@marcelldirbach.de
+let SPENDEN_URL = "https://www.paypal.com/donate/?business=info%40marcelldirbach.de&currency_code=EUR"
+
+/// Zwei Zeilen unter dem Inhalt: Name und Quellcode als Verweise, dazu der Spendenhinweis.
 struct Fussleiste: View {
     let version: String
 
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
-                Text("Token-Proxy – Version \(version) – Marcell Dirbach – ")
-                Verweis(text: "marcelldirbach.de", ziel: "https://marcelldirbach.de")
+                Text("Token-Proxy – Version \(version) – ")
+                Verweis(text: "Marcell Dirbach", ziel: SITE_URL)
             }
             HStack(spacing: 0) {
-                Text("Quelloffen und privat kostenlos. Spenden sind willkommen! ")
-                Verweis(text: "Quellcode auf GitHub", ziel: PROJEKT_URL)
+                Verweis(text: "Quelloffen", ziel: PROJEKT_URL)
+                Text(" und privat kostenlos. ")
+                Verweis(text: "Spenden sind willkommen!", ziel: SPENDEN_URL)
             }
         }
         .font(.system(size: 11)).foregroundStyle(Farbe.text2)
@@ -517,9 +540,11 @@ struct Verweis: View {
         }
         .buttonStyle(.plain)
         .onHover { h in
+            guard h != ueber.an else { return }
             ueber.an = h
             if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
+        .onDisappear { if ueber.an { NSCursor.pop(); ueber.an = false } }
     }
 }
 
@@ -536,7 +561,11 @@ struct EinstellungsAnsicht: View {
                     kopf
                     leiste
                     Rectangle().fill(Farbe.linie).frame(height: 1)
-                    if m.reiter == 0 { dienstReiter } else { AllgemeinAnsicht(m: m) }
+                    switch m.reiter {
+                    case 0: dienstReiter
+                    case 1: AllgemeinAnsicht(m: m)
+                    default: SessionsAnsicht(m: m.sessions)
+                    }
                     Rectangle().fill(Farbe.linie).frame(height: 1)
                     fuss
                 }
@@ -563,7 +592,7 @@ struct EinstellungsAnsicht: View {
 
     var leiste: some View {
         HStack(spacing: 10) {
-            TabLeiste(auswahl: $m.reiter, eintraege: [("square.stack.3d.up.fill", "Dienste"), ("slider.horizontal.3", "Allgemein")])
+            TabLeiste(auswahl: $m.reiter, eintraege: [("square.stack.3d.up.fill", "Dienste"), ("slider.horizontal.3", "Allgemein"), ("person.2.wave.2.fill", "Aktive Sessions")])
             Spacer()
             Chip(text: "127.0.0.1:\(m.port)", farbe: Farbe.cyan)
             Chip(text: m.geschuetzt ? "Config root-geschützt" : "Config ungeschützt", farbe: m.geschuetzt ? Farbe.gruen : Farbe.rot)
@@ -635,12 +664,12 @@ final class EinstellungsFenster: NSObject, NSWindowDelegate {
     private let modell = EinstellungsModell()
 
     func zeigen() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
         if let f = fenster {
+            NSApp.activate(ignoringOtherApps: true)
             f.makeKeyAndOrderFront(nil)
             return
         }
+        MODUS.an()
         modell.entsperrt = false
         modell.meldung = ""
         modell.sperrFehler = ""
@@ -666,7 +695,7 @@ final class EinstellungsFenster: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         modell.entsperrt = false
         fenster = nil
-        NSApp.setActivationPolicy(.accessory)
+        MODUS.aus()
     }
 }
 

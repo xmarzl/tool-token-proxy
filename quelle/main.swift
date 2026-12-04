@@ -46,6 +46,8 @@ struct Konfig {
     var freigabeMinuten = 10.0
     var freigabeGleitend = false
     var updatePruefung = true
+    var bwAktiv = false   // Bitwarden freigeschaltet: Schalter in der Config, sonst installiert und genutzt
+    var opAktiv = false   // 1Password freigeschaltet, gleiche Regel
 
     /// Bei jeder Anfrage neu gelesen: Änderungen gelten ohne Neustart (außer Port).
     /// Nur root darf Datei und Ordner besitzen und schreiben. Kein Symlink. Sonst keine Config.
@@ -81,9 +83,23 @@ struct Konfig {
         if let r = j["refs"] as? [String: String] { k.refs = r }
         if let m = j["freigabe_minuten"] as? Double, m > 0 { k.freigabeMinuten = m }
         if let g = j["freigabe_gleitend"] as? Bool { k.freigabeGleitend = g }
+        k.bwAktiv = anbieterAktiv(j["bitwarden_aktiv"], refs: k.refs, praefix: "bw://", programm: k.bw)
+        k.opAktiv = anbieterAktiv(j["onepassword_aktiv"], refs: k.refs, praefix: "op://", programm: k.op)
         if let e = ProcessInfo.processInfo.environment["TOKEN_PROXY_PORT"], let p = Int(e) { k.port = p }
         return k
     }
+}
+
+/// „Bitwarden sperren“ zeigen: Bitwarden aktiv, oder noch ein Sitzungsschlüssel im Speicher (sonst ließe er sich nicht mehr sperren).
+func bitwardenSichtbar() -> Bool {
+    guard let k = try? Konfig.laden() else { return false }
+    return k.bwAktiv || BWSITZUNG.vorhanden(k.sitzungMinuten)
+}
+
+/// Ohne Schalter in der Config gilt ein Passwortmanager als aktiv, wenn sein Programm existiert und ein Verweis ihn nutzt.
+func anbieterAktiv(_ schalter: Any?, refs: [String: String], praefix: String, programm: String) -> Bool {
+    if let an = schalter as? Bool { return an }
+    return refs.values.contains { $0.hasPrefix(praefix) } && FileManager.default.isExecutableFile(atPath: programm)
 }
 
 // MARK: - Log
@@ -328,6 +344,7 @@ enum ProxyFehler: Error {
     case freigabeFehlt(String)
     case anmeldung(String)
     case refreshUngueltig
+    case deaktiviert(String)
 }
 
 let bwLock = NSLock()  // eine Bitwarden-Abfrage zur Zeit
@@ -351,6 +368,13 @@ final class BwSitzung {
         key = k
         zuletzt = Date()
         lock.unlock()
+    }
+
+    /// Nur ansehen, ohne die Sitzung zu verlängern.
+    func vorhanden(_ minuten: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return key != nil && Date().timeIntervalSince(zuletzt) <= minuten * 60
     }
 }
 
@@ -516,9 +540,25 @@ func opHolen(_ namen: [String], _ k: Konfig) throws -> [String: String] {
 
 /// Holt nur die Werte dieses Aufrufs frisch aus dem Passwortmanager und behält nichts
 /// (außer dem Bitwarden-Session-Key im Speicher). bw:// geht an Bitwarden, op:// an 1Password.
+/// Ausgeschaltete Passwortmanager werden nie gestartet. Gilt für jeden Weg zu einem Schlüssel, auch Google-OAuth.
+func anbieterPruefen(_ namen: [String], _ k: Konfig) throws {
+    for n in namen {
+        guard let ref = k.refs[n] else { continue }
+        if ref.hasPrefix("bw://") && !k.bwAktiv {
+            throw ProxyFehler.deaktiviert(FileManager.default.isExecutableFile(atPath: k.bw)
+                ? "Bitwarden ist in den Einstellungen von Token-Proxy ausgeschaltet" : "Bitwarden-Programm nicht gefunden: \(k.bw)")
+        }
+        if ref.hasPrefix("op://") && !k.opAktiv {
+            throw ProxyFehler.deaktiviert(FileManager.default.isExecutableFile(atPath: k.op)
+                ? "1Password ist in den Einstellungen von Token-Proxy ausgeschaltet" : "1Password-Programm nicht gefunden: \(k.op)")
+        }
+    }
+}
+
 func werteHolen(_ namen: [String], _ k: Konfig) throws -> [String] {
     let fehlt = namen.filter { (k.refs[$0] ?? "").isEmpty }
     if !fehlt.isEmpty { throw ProxyFehler.nichtEingerichtet(fehlt.joined(separator: ", ")) }
+    try anbieterPruefen(namen, k)
     let start = Date()
     bwLock.lock()
     defer { bwLock.unlock() }
@@ -708,6 +748,7 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
     var auth: [(String, String)] = []
     do {
         if google {
+            try anbieterPruefen(dienst.schluessel, k)
             let t = try TOKENSPEICHER.holen(name) ?? googleTokenErneuern(name, dienst, k)
             auth = [("Authorization", "Bearer \(t)")]
         } else {
@@ -716,6 +757,9 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         }
     } catch ProxyFehler.refreshUngueltig {
         return json(503, ["fehler": "\(name): Refresh-Token ungültig oder widerrufen. Neu anmelden, Token in Bitwarden ersetzen."])
+    } catch ProxyFehler.deaktiviert(let grund) {
+        log("\(name): \(grund)")
+        return json(503, ["fehler": grund])
     } catch ProxyFehler.nichtEingerichtet(let fehlt) {
         return json(503, ["fehler": "\(name) nicht eingerichtet, Verweis fehlt in \(CONFIG_PFAD): \(fehlt)"])
     } catch ProxyFehler.freigabeFehlt(let grund) {
@@ -762,6 +806,9 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         log("\(methode) \(name)/\(rest.prefix(80)) -> \(status) (\(app.name))")
         let gefiltert = rkopf.filter { !STRIP_RESP.contains($0.0.lowercased()) }
         return Antwort(status: status, kopf: gefiltert, body: scrub(rbody, geheim))
+    } catch ProxyFehler.deaktiviert(let grund) {
+        log("\(name): \(grund)")
+        return json(503, ["fehler": grund])
     } catch ProxyFehler.refreshUngueltig {
         return json(503, ["fehler": "\(name): Refresh-Token ungültig oder widerrufen. Neu anmelden, Token in Bitwarden ersetzen."])
     } catch ProxyFehler.freigabeFehlt(let grund) {
@@ -1376,7 +1423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alle = knopf("Alle Freigaben widerrufen", #selector(alleWiderrufen))
         alle.isEnabled = !liste.isEmpty
         menu.addItem(alle)
-        menu.addItem(knopf("Bitwarden sperren", #selector(tresorSperren)))
+        if bitwardenSichtbar() { menu.addItem(knopf("Bitwarden sperren", #selector(tresorSperren))) }
         menu.addItem(knopf("Einstellungen …", #selector(einstellungenOeffnen), ","))
         menu.addItem(knopf("Log öffnen", #selector(logOeffnen)))
         menu.addItem(.separator())
@@ -1457,19 +1504,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func einstellungenOeffnen() { EINSTELLUNGEN.zeigen() }
 
-    @objc func logOeffnen() {
-        // Nur das Ende in eine kleine Datei kopieren: die volle Datei hängt Console und TextEdit.
-        let ziel = LOG_PFAD.replacingOccurrences(of: ".log", with: "-ende.log")
-        guard let h = FileHandle(forReadingAtPath: LOG_PFAD) else { return }
-        let groesse = h.seekToEndOfFile()
-        let start = groesse > UInt64(LOG_ENDE_BYTES) ? groesse - UInt64(LOG_ENDE_BYTES) : 0
-        h.seek(toFileOffset: start)
-        var daten = h.readDataToEndOfFile()
-        try? h.close()
-        if start > 0, let nl = daten.firstIndex(of: 0x0A) { daten = daten.subdata(in: daten.index(after: nl)..<daten.endIndex) }
-        guard (try? daten.write(to: URL(fileURLWithPath: ziel))) != nil else { return }
-        NSWorkspace.shared.open(URL(fileURLWithPath: ziel))
-    }
+    @objc func logOeffnen() { LOGFENSTER.zeigen() }
+
+    @objc func sessionsOeffnen() { SESSIONSFENSTER.zeigen() }
 
     @objc func beenden() {
         log("beendet über Menü")

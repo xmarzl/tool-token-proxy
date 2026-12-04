@@ -86,6 +86,7 @@ struct Karte<Inhalt: View>: View {
     let titel: String
     var symbol: String? = nil
     var akzent: Color = Farbe.cyan
+    var waechst = false
     @ViewBuilder var inhalt: () -> Inhalt
 
     var body: some View {
@@ -98,8 +99,9 @@ struct Karte<Inhalt: View>: View {
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 10)
             VStack(alignment: .leading, spacing: 10) { inhalt() }
                 .padding(.horizontal, 16).padding(.bottom, 16)
+                .frame(maxHeight: waechst ? .infinity : nil, alignment: .top)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: waechst ? .infinity : nil, alignment: .topLeading)
         .background(Abschraegung(ecke: 12).fill(Farbe.flaeche.opacity(0.92)))
         .overlay(Abschraegung(ecke: 12).stroke(Farbe.linie, lineWidth: 1))
         .overlay(alignment: .topLeading) { Eckmarke(farbe: akzent) }

@@ -169,15 +169,36 @@ Speichern schreibt die Config als root. macOS fragt dafür das Administrator-Pas
 
 <img src="docs/bilder/einstellungen-allgemein.png" alt="Einstellungsfenster, Reiter Allgemein: Port, Freigabedauer, Pfade zu op und bw, Bitwarden-Sitzung, GUI-Passwort" width="780">
 
+1Password und Bitwarden lassen sich einzeln ein- und ausschalten.
+Ohne Schalter gilt ein Passwortmanager als aktiv, wenn sein Programm existiert und ein Verweis ihn nutzt.
+Ausgeschaltet: Der Menüeintrag fehlt. Dienste mit Verweis auf ihn antworten mit 503.
+
 ### Menüleiste
 
-<img src="docs/bilder/menueleiste.png" alt="Menü des Token-Proxy: Kopf mit Adresse 127.0.0.1:8700, zwei aktive Freigaben mit Restzeit, Dienstnamen und Knopf Widerrufen, darunter Einstellungen, Bitwarden sperren, Log öffnen, Update-Suche und Beenden" width="420">
+<img src="docs/bilder/menueleiste.png" alt="Menü des Token-Proxy: Kopf mit Adresse 127.0.0.1:8700, drei von fünf aktiven Freigaben mit Restzeit, Diensten und Knopf Widerrufen, darunter Weitere anzeigen, Alle Freigaben widerrufen, Einstellungen, Bitwarden sperren, Log öffnen, Update-Suche und Beenden" width="460">
 
 Ein Klick auf das Symbol öffnet dieses Panel.
-Es zeigt jede aktive Freigabe mit Anwendung, Diensten und Restzeit.
+Es zeigt die 3 jüngsten Freigaben mit Anwendung, Diensten und Restzeit.
+Weitere Freigaben stehen hinter „Weitere anzeigen“.
 Widerrufen entzieht eine Freigabe sofort.
+„Bitwarden sperren“ erscheint nur, wenn Bitwarden in den Einstellungen aktiv ist.
 Das Panel liegt in einer festen Fensterebene über allen Programmfenstern.
 Rechtsklick oder Optionstaste öffnen das native macOS-Menü mit denselben Funktionen.
+
+### Aktive Sessions
+
+<img src="docs/bilder/einstellungen-sessions.png" alt="Reiter Aktive Sessions: links fünf Sessions mit Diensten und der Eintrag Gesamtes Log, rechts die gewählte Session mit Restzeit, Fortschrittsbalken, Widerrufen und dem Log dieser Session mit farbigen Statuspunkten" width="780">
+
+Der Reiter zeigt alle Freigaben, nicht nur drei.
+Rechts steht das Log der gewählten Session. „Gesamtes Log“ zeigt alles.
+Dasselbe Fenster öffnet „Weitere anzeigen“ im Panel, ohne Entsperren und nur lesend.
+
+### Log
+
+<img src="docs/bilder/log.png" alt="Log-Fenster im Proxy-Design: Suchfeld und farbige Zeilen, grün für Erfolg, orange für Ablehnung, rot für Fehler" width="780">
+
+Das Log-Fenster zeigt nur das Ende der Datei und aktualisiert sich alle 2 Sekunden.
+Es enthält Methode, Dienst, Pfad, Status und Anwendung. Nie Werte, nie Query.
 
 <img src="docs/bilder/trenner.png" alt="" width="100%">
 
@@ -296,7 +317,7 @@ Nie im Repo: `config.json` und alles mit Schlüsseln, Tokens oder Passwörtern (
 ## Quelloffen und Spenden
 
 Der Quellcode ist öffentlich und für private Nutzung kostenlos.
-Wer Token-Proxy nützlich findet, freut sich über eine Spende.
+Wer Token-Proxy nützlich findet, freut sich über eine Spende: [Spenden sind willkommen](https://www.paypal.com/donate/?business=info%40marcelldirbach.de&currency_code=EUR).
 
 Marcell Dirbach · [marcelldirbach.de](https://marcelldirbach.de)
 
