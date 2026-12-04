@@ -81,6 +81,108 @@ struct TrennerBild: View {
     }
 }
 
+// MARK: - Ablauf einer Anfrage
+
+struct SpurKopf: View {
+    let symbol: String
+    let titel: String
+    var stark = false
+    var chip: String? = nil
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(stark ? Farbe.grund : Farbe.cyan)
+                Text(titel).font(.system(size: 14, weight: .semibold)).foregroundStyle(stark ? Farbe.grund : Farbe.text)
+            }
+            .padding(.horizontal, 14).frame(height: 46)
+            .background(Abschraegung(ecke: 9).fill(stark ? Farbe.cyan : Farbe.flaeche))
+            .overlay(Abschraegung(ecke: 9).stroke(stark ? Color.clear : Farbe.cyan.opacity(0.55), lineWidth: 1))
+            .shadow(color: Farbe.cyan.opacity(stark ? 0.55 : 0.18), radius: stark ? 12 : 6)
+            if let c = chip { Chip(text: c, farbe: Farbe.gruen) } else { Color.clear.frame(height: 22) }
+        }
+    }
+}
+
+struct Schritt: View {
+    let nr: Int
+    let von: CGFloat
+    let nach: CGFloat
+    let y: CGFloat
+    let text: String
+    var sub: String? = nil
+    var farbe: Color = Farbe.cyan
+    var antwort = false
+
+    var body: some View {
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: von, y: y)); p.addLine(to: CGPoint(x: nach, y: y))
+            }
+            .stroke(farbe, style: StrokeStyle(lineWidth: 2, dash: antwort ? [6, 5] : []))
+            .shadow(color: farbe.opacity(0.6), radius: 3)
+            Path { p in
+                let r: CGFloat = nach > von ? 1 : -1
+                p.move(to: CGPoint(x: nach, y: y))
+                p.addLine(to: CGPoint(x: nach - 11 * r, y: y - 6)); p.addLine(to: CGPoint(x: nach - 11 * r, y: y + 6))
+                p.closeSubpath()
+            }
+            .fill(farbe)
+            VStack(spacing: 3) {
+                HStack(spacing: 9) {
+                    Text("\(nr)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(Farbe.grund)
+                        .frame(width: 22, height: 22).background(Circle().fill(farbe)).shadow(color: farbe.opacity(0.7), radius: 4)
+                    Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(Farbe.text)
+                }
+                if let sub { Text(sub).font(.system(size: 12, design: .monospaced)).foregroundStyle(Farbe.text2) }
+            }
+            .position(x: (von + nach) / 2, y: y - (sub == nil ? 24 : 32))
+        }
+    }
+}
+
+struct AblaufBild: View {
+    let ki: CGFloat = 130, du: CGFloat = 345, px: CGFloat = 650, pm: CGFloat = 925, api: CGFloat = 1150
+    let zeile: CGFloat = 70
+    let start: CGFloat = 215
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Hintergrund()
+            // Zone: hier steht der Schlüssel im Klartext
+            RoundedRectangle(cornerRadius: 14).fill(Farbe.orange.opacity(0.07))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Farbe.orange.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5])))
+                .frame(width: api - px + 100, height: 222)
+                .position(x: (px + api) / 2 + 10, y: start + zeile * 3 + 52)
+            Chip(text: "Schlüssel nur hier im Speicher", farbe: Farbe.orange)
+                .position(x: api - 55, y: start + zeile * 3 - 52)
+            // Lebenslinien
+            ForEach([ki, du, px, pm, api], id: \.self) { x in
+                Path { p in p.move(to: CGPoint(x: x, y: 130)); p.addLine(to: CGPoint(x: x, y: start + zeile * 7.4)) }
+                    .stroke(Farbe.linie, style: StrokeStyle(lineWidth: 1.5, dash: [4, 5]))
+            }
+            SpurKopf(symbol: "desktopcomputer", titel: "KI-Agent oder Skript", chip: "sieht den Schlüssel nie").position(x: ki + 28, y: 80)
+            SpurKopf(symbol: "touchid", titel: "Du").position(x: du, y: 80)
+            SpurKopf(symbol: "lock.shield.fill", titel: "Token-Proxy", stark: true).position(x: px, y: 80)
+            SpurKopf(symbol: "key.horizontal.fill", titel: "1Password / Bitwarden").position(x: pm, y: 80)
+            SpurKopf(symbol: "globe", titel: "API (https)").position(x: api, y: 80)
+
+            Schritt(nr: 1, von: ki, nach: px, y: start, text: "GET 127.0.0.1:8700/github/user", sub: "ohne Schlüssel")
+            Schritt(nr: 2, von: px, nach: du, y: start + zeile, text: "Touch ID: für 10 min freigeben?", sub: "Claude Code · projekte/webshop", farbe: Farbe.violett)
+            Schritt(nr: 3, von: du, nach: px, y: start + zeile * 2, text: "Finger auf dem Sensor", farbe: Farbe.gruen, antwort: true)
+            Schritt(nr: 4, von: px, nach: pm, y: start + zeile * 3, text: "Schlüssel holen", sub: "nur der Proxy fragt", farbe: Farbe.violett)
+            Schritt(nr: 5, von: pm, nach: px, y: start + zeile * 4, text: "Schlüssel zurück", sub: "nur im Speicher des Proxys", farbe: Farbe.orange, antwort: true)
+            Schritt(nr: 6, von: px, nach: api, y: start + zeile * 5, text: "GET /user", sub: "Authorization: Bearer ••••••••", farbe: Farbe.orange)
+            Schritt(nr: 7, von: api, nach: px, y: start + zeile * 6, text: "Antwort", farbe: Farbe.cyan, antwort: true)
+            Schritt(nr: 8, von: px, nach: ki, y: start + zeile * 7, text: "Antwort an die KI", sub: "Schlüssel darin geschwärzt", antwort: true)
+        }
+        .frame(width: 1280, height: 790)
+        .foregroundStyle(Farbe.text)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
 // MARK: - Beispieldaten
 
 @MainActor func demoModell(reiter: Int, gesperrt: Bool) -> EinstellungsModell {
@@ -160,6 +262,7 @@ MainActor.assumeIsolated {
     png(settings(0, gesperrt: true), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-gesperrt.png")
     png(HeroBild(), groesse: CGSize(width: 1280, height: 470), dunkel: true, datei: "\(AUS)/hero.png")
     png(TrennerBild(), groesse: CGSize(width: 1280, height: 36), dunkel: true, datei: "\(AUS)/trenner.png")
+    png(AblaufBild(), groesse: CGSize(width: 1280, height: 790), dunkel: true, datei: "\(AUS)/ablauf.png")
     var d = MenuDaten()
     d.version = VERS
     d.aktuell = true

@@ -40,23 +40,21 @@ curl http://127.0.0.1:8700/github/user
 
 Der Aufruf enthält keinen Schlüssel. Der Proxy setzt ihn erst auf dem Weg zur API ein.
 
-```mermaid
-sequenceDiagram
-    participant K as KI-Agent oder Skript
-    actor D as Du
-    participant P as Token-Proxy
-    participant M as 1Password / Bitwarden
-    participant A as API (https)
+<img src="docs/bilder/ablauf.png" alt="Ablauf einer Anfrage in 8 Schritten: 1 Die KI ruft den Proxy ohne Schlüssel auf. 2 Der Proxy fragt per Touch ID, ob die Anwendung 10 Minuten freigegeben wird. 3 Du bestätigst mit dem Finger. 4 Der Proxy holt den Schlüssel aus 1Password oder Bitwarden. 5 Der Schlüssel liegt nur im Speicher des Proxys. 6 Der Proxy ruft die API mit Authorization-Header auf. 7 Die API antwortet. 8 Der Proxy gibt die Antwort an die KI weiter, der Schlüssel darin ist geschwärzt." width="100%">
 
-    K->>P: GET 127.0.0.1:8700/github/user (ohne Schlüssel)
-    P->>D: Touch ID: "Claude Code · projekte/webshop für 10 min freigeben?"
-    D-->>P: Finger auf dem Sensor
-    P->>M: Schlüssel holen (nur der Proxy fragt)
-    M-->>P: Schlüssel, nur im Speicher des Proxys
-    P->>A: GET /user mit Authorization-Header
-    A-->>P: Antwort
-    P-->>K: Antwort, Schlüssel darin geschwärzt
-```
+<details>
+<summary>Ablauf als Text</summary>
+
+1. Die KI ruft `127.0.0.1:8700/github/user` ohne Schlüssel auf.
+2. Der Proxy fragt per Touch ID, ob die Anwendung 10 Minuten freigegeben wird.
+3. Du bestätigst mit dem Finger.
+4. Der Proxy holt den Schlüssel aus 1Password oder Bitwarden. Nur der Proxy fragt.
+5. Der Schlüssel liegt nur im Speicher des Proxys.
+6. Der Proxy ruft die API mit `Authorization`-Header auf.
+7. Die API antwortet.
+8. Der Proxy gibt die Antwort an die KI weiter. Der Schlüssel darin ist geschwärzt.
+
+</details>
 
 | Was die KI sieht | Was die KI nie sieht |
 |---|---|
