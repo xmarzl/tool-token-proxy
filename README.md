@@ -142,22 +142,17 @@ Die Bilder sind die echten Ansichten der App, gezeichnet mit erfundenen Beispiel
 
 ### Einstellungen: Dienste und Verweise
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/einstellungen-dienste-dunkel.png">
-  <img src="docs/bilder/einstellungen-dienste-hell.png" alt="Einstellungsfenster, Reiter Dienste: links die Liste der Dienste, rechts Name, Basis-URL, Art und der Verweis op://Entwicklung/GitHub/token" width="760">
-</picture>
+<img src="docs/bilder/einstellungen-dienste.png" alt="Einstellungsfenster, Reiter Dienste: links die Liste der Dienste, rechts Verbindung, Schlüssel mit Verweis op://Entwicklung/GitHub/token und die Route 127.0.0.1:8700 nach api.github.com" width="780">
 
 Pro Dienst stehen dort Name, Basis-URL (nur `https://`), Art der Anmeldung und der Verweis auf den Tresor-Eintrag.
 Der Schlüssel selbst erscheint nie, nur der Verweis.
+Die Karte Route zeigt den Weg einer Anfrage: lokale Adresse, Ziel und der Header, den der Proxy einsetzt. Die Punkte stehen für den Schlüssel.
 
 Arten der Anmeldung: `bearer`, `basic`, `header:<Name>`, `query:<Name>`, `google-oauth`, `helpscout`.
 
 ### Einstellungen sind gesperrt
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/einstellungen-gesperrt-dunkel.png">
-  <img src="docs/bilder/einstellungen-gesperrt-hell.png" alt="Gesperrtes Einstellungsfenster mit Schloss, Knopf Mit Touch ID entsperren und Passwortfeld" width="440">
-</picture>
+<img src="docs/bilder/einstellungen-gesperrt.png" alt="Gesperrtes Einstellungsfenster mit Fluss Client, Proxy, API, Knopf Mit Touch ID entsperren und Passwortfeld" width="780">
 
 Das Fenster öffnet nur nach Touch ID oder GUI-Passwort.
 Das Passwort liegt als PBKDF2-SHA256-Hash (300 000 Runden) in der Config.
@@ -166,10 +161,7 @@ Speichern schreibt die Config als root. macOS fragt dafür das Administrator-Pas
 
 ### Einstellungen: Allgemein
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/einstellungen-allgemein-dunkel.png">
-  <img src="docs/bilder/einstellungen-allgemein-hell.png" alt="Einstellungsfenster, Reiter Allgemein: Port, Freigabedauer, Pfade zu op und bw, Bitwarden-Sitzung, GUI-Passwort" width="760">
-</picture>
+<img src="docs/bilder/einstellungen-allgemein.png" alt="Einstellungsfenster, Reiter Allgemein: Port, Freigabedauer, Pfade zu op und bw, Bitwarden-Sitzung, GUI-Passwort" width="780">
 
 ### Menüleiste
 

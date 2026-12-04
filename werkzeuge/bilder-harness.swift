@@ -5,29 +5,21 @@
 
 import SwiftUI
 
-// MARK: - Fensterrahmen im macOS-Stil
+// MARK: - Fensterrahmen im macOS-Stil (Titelleiste durchsichtig wie im echten Fenster)
 
 struct Rahmen<Inhalt: View>: View {
-    let titel: String
     let dunkel: Bool
     let inhalt: Inhalt
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                HStack(spacing: 8) {
-                    Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 12, height: 12)
-                    Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 12, height: 12)
-                    Circle().fill(Color(red: 0.16, green: 0.79, blue: 0.25)).frame(width: 12, height: 12)
-                    Spacer()
-                }
-                .padding(.leading, 14)
-                Text(titel).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        ZStack(alignment: .topLeading) {
+            inhalt
+            HStack(spacing: 8) {
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 12, height: 12)
+                Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 12, height: 12)
+                Circle().fill(Color(red: 0.16, green: 0.79, blue: 0.25)).frame(width: 12, height: 12)
             }
-            .frame(height: 38)
-            .background(Color(nsColor: dunkel ? NSColor(white: 0.19, alpha: 1) : NSColor(white: 0.92, alpha: 1)))
-            Divider()
-            inhalt.background(Color(nsColor: .windowBackgroundColor))
+            .padding(.leading, 14).padding(.top, 9)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -137,6 +129,8 @@ struct MenuBild: View {
     m.bwPfad = "/opt/homebrew/bin/bw"
     m.sitzungMinuten = "30"
     m.guiPasswort = "pbkdf2-sha256$300000$demo$demo"
+    m.version = VERS
+    m.meldung = gesperrt ? "" : "Gespeichert."
     m.stand = m.dienste
     m.allgemeinStand = m.allgemein
     m.entsperrt = !gesperrt
@@ -178,19 +172,18 @@ _ = NSApplication.shared
 NSApp.setActivationPolicy(.prohibited)
 
 MainActor.assumeIsolated {
+    let fenster = CGSize(width: 920, height: 720)
+    let gesamt = CGSize(width: fenster.width + 56, height: fenster.height + 56)
+    @MainActor func settings(_ reiter: Int, gesperrt: Bool) -> some View {
+        Rahmen(dunkel: true, inhalt: EinstellungsAnsicht(m: demoModell(reiter: reiter, gesperrt: gesperrt))
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 30) }
+            .frame(width: fenster.width, height: fenster.height))
+    }
+    png(settings(0, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-dienste.png")
+    png(settings(1, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-allgemein.png")
+    png(settings(0, gesperrt: true), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-gesperrt.png")
     for dunkel in [false, true] {
         let s = dunkel ? "dunkel" : "hell"
-        let fensterGroesse = CGSize(width: 820, height: 560)
-        let gesamt = CGSize(width: 820 + 56, height: 560 + 38 + 1 + 56)
-        png(Rahmen(titel: "Token-Proxy Einstellungen", dunkel: dunkel,
-                   inhalt: EinstellungsAnsicht(m: demoModell(reiter: 0, gesperrt: false)).frame(width: fensterGroesse.width, height: fensterGroesse.height)),
-            groesse: gesamt, dunkel: dunkel, datei: "\(AUS)/einstellungen-dienste-\(s).png")
-        png(Rahmen(titel: "Token-Proxy Einstellungen", dunkel: dunkel,
-                   inhalt: EinstellungsAnsicht(m: demoModell(reiter: 1, gesperrt: false)).frame(width: fensterGroesse.width, height: 700)),
-            groesse: CGSize(width: gesamt.width, height: 700 + 38 + 1 + 56), dunkel: dunkel, datei: "\(AUS)/einstellungen-allgemein-\(s).png")
-        png(Rahmen(titel: "Token-Proxy Einstellungen", dunkel: dunkel,
-                   inhalt: EinstellungsAnsicht(m: demoModell(reiter: 0, gesperrt: true)).frame(width: 520, height: 320)),
-            groesse: CGSize(width: 520 + 56, height: 320 + 38 + 1 + 56), dunkel: dunkel, datei: "\(AUS)/einstellungen-gesperrt-\(s).png")
         png(MenuBild(version: VERS, dunkel: dunkel), groesse: CGSize(width: 350 + 6 + 230 + 60, height: 330), dunkel: dunkel,
             datei: "\(AUS)/menueleiste-\(s).png")
     }

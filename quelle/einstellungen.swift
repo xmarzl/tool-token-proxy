@@ -123,6 +123,8 @@ final class EinstellungsModell: ObservableObject {
     @Published var pw2 = ""
     @Published var sperrFehler = ""
     @Published var reiter = 0
+    @Published var version = VERSION_INSTALLIERT
+    let geschuetzt = Konfig.geschuetzt()
 
     private var roh: [String: Any] = [:]
     private var geladeneSchluessel: Set<String> = []
@@ -251,21 +253,38 @@ struct EntsperrenAnsicht: View {
     let biometrie = biometrieVerfuegbar()
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(.secondary)
-            Text("Token-Proxy Einstellungen").font(.title2)
-            if biometrie {
-                Button("Mit Touch ID entsperren") { touchID() }.keyboardShortcut(.defaultAction)
+        VStack(spacing: 28) {
+            Fluss()
+            VStack(spacing: 16) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(Farbe.cyan)
+                    .frame(width: 66, height: 66)
+                    .background(Circle().fill(Farbe.cyan.opacity(0.10)))
+                    .overlay(Circle().stroke(Farbe.cyan.opacity(0.5), lineWidth: 1))
+                    .shadow(color: Farbe.cyan.opacity(0.45), radius: 14)
+                VStack(spacing: 4) {
+                    Text("Token-Proxy").font(.system(size: 22, weight: .semibold))
+                    Text("EINSTELLUNGEN GESPERRT").font(.system(size: 10, weight: .semibold)).tracking(1.6).foregroundStyle(Farbe.text2)
+                }
+                if biometrie {
+                    Button { touchID() } label: { Label("Mit Touch ID entsperren", systemImage: "touchid") }
+                        .buttonStyle(KnopfStil(art: .primaer)).keyboardShortcut(.defaultAction)
+                }
+                if !m.guiPasswort.isEmpty {
+                    Eingabe(titel: "", text: $m.pw, prompt: "Passwort", geheim: true, breite: 260).onSubmit(passwortEntsperren)
+                    Button("Mit Passwort entsperren", action: passwortEntsperren).buttonStyle(KnopfStil())
+                } else if !biometrie {
+                    Eingabe(titel: "", text: $m.pw, prompt: "Neues Passwort", geheim: true, breite: 260)
+                    Eingabe(titel: "", text: $m.pw2, prompt: "Passwort wiederholen", geheim: true, breite: 260).onSubmit(passwortAnlegen)
+                    Button("Passwort anlegen", action: passwortAnlegen).buttonStyle(KnopfStil(art: .primaer)).keyboardShortcut(.defaultAction)
+                }
+                if !m.sperrFehler.isEmpty { Chip(text: m.sperrFehler, farbe: Farbe.rot) }
             }
-            if !m.guiPasswort.isEmpty {
-                SecureField("Passwort", text: $m.pw).frame(width: 240).onSubmit(passwortEntsperren)
-                Button("Mit Passwort entsperren", action: passwortEntsperren)
-            } else if !biometrie {
-                SecureField("Neues Passwort", text: $m.pw).frame(width: 240)
-                SecureField("Passwort wiederholen", text: $m.pw2).frame(width: 240).onSubmit(passwortAnlegen)
-                Button("Passwort anlegen", action: passwortAnlegen).keyboardShortcut(.defaultAction)
-            }
-            if !m.sperrFehler.isEmpty { Text(m.sperrFehler).foregroundStyle(.red) }
+            .padding(.horizontal, 44).padding(.vertical, 34)
+            .background(Abschraegung(ecke: 16).fill(Farbe.flaeche.opacity(0.92)))
+            .overlay(Abschraegung(ecke: 16).stroke(Farbe.linie, lineWidth: 1))
+            .overlay(alignment: .topLeading) { Eckmarke(farbe: Farbe.cyan) }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -302,28 +321,93 @@ struct EntsperrenAnsicht: View {
     }
 }
 
+func anbieter(_ verweis: String) -> (name: String, farbe: Color) {
+    if verweis.hasPrefix("op://") { return ("1Password", Farbe.op) }
+    if verweis.hasPrefix("bw://") { return ("Bitwarden", Farbe.bw) }
+    return ("op:// oder bw://", Farbe.orange)
+}
+
+func artFarbe(_ artTyp: String) -> Color {
+    switch artTyp {
+    case "bearer": return Farbe.cyan
+    case "basic": return Farbe.violett
+    case "google-oauth", "helpscout": return Farbe.gruen
+    default: return Farbe.orange
+    }
+}
+
+/// So sieht der Weg einer Anfrage aus. Die Punkte stehen für den Schlüssel, der nie im Aufruf steckt.
+func routenZeilen(_ d: DienstZeile, port: String) -> (lokal: String, ziel: String, einsatz: String) {
+    let basis = d.basis.hasSuffix("/") ? String(d.basis.dropLast()) : d.basis
+    let name = d.name.isEmpty ? "dienst" : d.name
+    let wert = d.artWert.isEmpty ? (d.artTyp == "header:" ? "Header" : "parameter") : d.artWert
+    let einsatz: String
+    switch d.artTyp {
+    case "basic": einsatz = "Authorization: Basic ••••••••"
+    case "header:": einsatz = "\(wert): ••••••••"
+    case "query:": einsatz = "?\(wert)=••••••••"
+    default: einsatz = "Authorization: Bearer ••••••••"
+    }
+    return ("http://127.0.0.1:\(port)/\(name)/<pfad>", "\(basis)/<pfad>", einsatz)
+}
+
 struct DienstAnsicht: View {
     @Binding var d: DienstZeile
+    let port: String
 
     var body: some View {
-        Form {
-            TextField("Name", text: $d.name)
-            TextField("Basis-URL", text: $d.basis)
-            Picker("Art", selection: Binding(get: { d.artTyp }, set: { d.artSetzen($0) })) {
-                ForEach(ARTEN, id: \.self) { Text($0.hasSuffix(":") ? $0 + " …" : $0).tag($0) }
-            }
-            if d.artTyp.hasSuffix(":") {
-                TextField(d.artTyp == "header:" ? "Header-Name" : "Parameter-Name", text: $d.artWert)
-            }
-            ForEach(Array(d.schluessel.indices), id: \.self) { i in
-                Section(schluesselTitel(d.artTyp)[safe: i] ?? "Schlüssel") {
-                    TextField("Schlüsselname", text: $d.schluessel[i].name)
-                    TextField("Verweis", text: $d.schluessel[i].verweis, prompt: Text("op://Tresor/Eintrag/Feld"))
-                        .font(.system(.body, design: .monospaced))
+        ScrollView {
+            VStack(spacing: 14) {
+                Karte(titel: "Verbindung", symbol: "point.3.connected.trianglepath.dotted") {
+                    Eingabe(titel: "Name", text: $d.name)
+                    Eingabe(titel: "Basis-URL", text: $d.basis, mono: true)
+                    HStack(spacing: 12) {
+                        Text("Art").font(.system(size: 12)).foregroundStyle(Farbe.text2).frame(width: 128, alignment: .leading)
+                        Menu {
+                            ForEach(ARTEN, id: \.self) { a in
+                                Button(a.hasSuffix(":") ? a + " …" : a) { d.artSetzen(a) }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(artFarbe(d.artTyp)).frame(width: 7, height: 7).shadow(color: artFarbe(d.artTyp), radius: 3)
+                                Text(d.artTyp.hasSuffix(":") ? d.artTyp + " …" : d.artTyp).font(MONO).foregroundStyle(Farbe.text)
+                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Farbe.text2)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Farbe.grund.opacity(0.85)))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.linie, lineWidth: 1))
+                        }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    if d.artTyp.hasSuffix(":") {
+                        Eingabe(titel: d.artTyp == "header:" ? "Header-Name" : "Parameter-Name", text: $d.artWert, mono: true)
+                    }
+                }
+                ForEach(Array(d.schluessel.indices), id: \.self) { i in
+                    Karte(titel: schluesselTitel(d.artTyp)[safe: i] ?? "Schlüssel", symbol: "key.fill", akzent: Farbe.violett) {
+                        Eingabe(titel: "Schlüsselname", text: $d.schluessel[i].name, mono: true)
+                        Eingabe(titel: "Verweis", text: $d.schluessel[i].verweis, prompt: "op://Tresor/Eintrag/Feld", mono: true)
+                        HStack(spacing: 12) {
+                            Color.clear.frame(width: 128, height: 1)
+                            let a = anbieter(d.schluessel[i].verweis)
+                            Chip(text: a.name, farbe: a.farbe)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                let r = routenZeilen(d, port: port)
+                Karte(titel: "Route", symbol: "arrow.triangle.swap", akzent: Farbe.gruen) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 0) { Text("GET ").bold().foregroundStyle(Farbe.cyan); Text(r.lokal) }.font(MONO)
+                        HStack(spacing: 0) { Text("  → ").foregroundStyle(Farbe.text2); Text(r.ziel) }.font(MONO)
+                        HStack(spacing: 0) { Text("  + ").foregroundStyle(Farbe.text2); Text(r.einsatz).foregroundStyle(Farbe.orange) }.font(MONO)
+                    }
+                    .textSelection(.enabled)
                 }
             }
+            .padding(18)
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -335,31 +419,68 @@ struct AllgemeinAnsicht: View {
     @ObservedObject var m: EinstellungsModell
 
     var body: some View {
-        Form {
-            Section("Proxy") {
-                TextField("Port", text: $m.port)
-                TextField("Freigabe in Minuten", text: $m.freigabeMinuten)
-                Toggle("Freigabe verlängert sich bei jeder Anfrage", isOn: $m.freigabeGleitend)
-                Toggle("Nach Updates suchen", isOn: $m.updatePruefung)
-            }
-            Section("Passwortmanager") {
-                TextField("1Password-CLI", text: $m.opPfad).font(.system(.body, design: .monospaced))
-                TextField("Bitwarden-CLI", text: $m.bwPfad).font(.system(.body, design: .monospaced))
-                TextField("Bitwarden-Sitzung in Minuten", text: $m.sitzungMinuten)
-            }
-            Section(m.guiPasswort.isEmpty ? "GUI-Passwort anlegen" : "GUI-Passwort ändern") {
-                SecureField("Neues Passwort", text: $m.pw)
-                SecureField("Passwort wiederholen", text: $m.pw2)
-                Button(m.guiPasswort.isEmpty ? "Anlegen" : "Ändern") {
-                    guard m.pw.count >= 8 else { m.meldung = "Mindestens 8 Zeichen"; return }
-                    guard m.pw == m.pw2 else { m.meldung = "Passwörter ungleich"; return }
-                    m.speichern(passwort: passwortHash(m.pw))
-                    m.pw = ""; m.pw2 = ""
+        ScrollView {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(spacing: 14) {
+                    Karte(titel: "Proxy", symbol: "bolt.horizontal.fill") {
+                        Eingabe(titel: "Port", text: $m.port, mono: true)
+                        Eingabe(titel: "Freigabe in Minuten", text: $m.freigabeMinuten, mono: true)
+                        Toggle("Freigabe verlängert sich bei jeder Anfrage", isOn: $m.freigabeGleitend).toggleStyle(SchalterStil())
+                        Toggle("Nach Updates suchen", isOn: $m.updatePruefung).toggleStyle(SchalterStil())
+                    }
+                    Karte(titel: "Passwortmanager", symbol: "key.horizontal.fill", akzent: Farbe.violett) {
+                        Eingabe(titel: "1Password-CLI", text: $m.opPfad, mono: true)
+                        Eingabe(titel: "Bitwarden-CLI", text: $m.bwPfad, mono: true)
+                        Eingabe(titel: "Bitwarden-Sitzung in Minuten", text: $m.sitzungMinuten, mono: true)
+                    }
                 }
-                .disabled(m.pw.isEmpty)
+                Karte(titel: m.guiPasswort.isEmpty ? "GUI-Passwort anlegen" : "GUI-Passwort ändern", symbol: "lock.fill", akzent: Farbe.gruen) {
+                    Eingabe(titel: "Neues Passwort", text: $m.pw, geheim: true)
+                    Eingabe(titel: "Passwort wiederholen", text: $m.pw2, geheim: true)
+                    HStack {
+                        Spacer()
+                        Button(m.guiPasswort.isEmpty ? "Anlegen" : "Ändern") {
+                            guard m.pw.count >= 8 else { m.meldung = "Mindestens 8 Zeichen"; return }
+                            guard m.pw == m.pw2 else { m.meldung = "Passwörter ungleich"; return }
+                            m.speichern(passwort: passwortHash(m.pw))
+                            m.pw = ""; m.pw2 = ""
+                        }
+                        .buttonStyle(KnopfStil(art: .primaer))
+                        .disabled(m.pw.isEmpty)
+                    }
+                }
             }
+            .padding(18)
         }
-        .formStyle(.grouped)
+    }
+}
+
+struct DienstEintrag: View {
+    let d: DienstZeile
+    let aktiv: Bool
+    let waehlen: () -> Void
+
+    var body: some View {
+        Button(action: waehlen) {
+            HStack(spacing: 10) {
+                Circle().fill(artFarbe(d.artTyp)).frame(width: 8, height: 8).shadow(color: artFarbe(d.artTyp), radius: 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(d.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(aktiv ? Farbe.text : Farbe.text.opacity(0.88))
+                    Text(d.art).font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Abschraegung(ecke: 8).fill(aktiv ? Farbe.violett.opacity(0.20) : Color.clear))
+            .overlay(Abschraegung(ecke: 8).stroke(aktiv ? Farbe.cyan.opacity(0.65) : Color.clear, lineWidth: 1))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(aktiv ? Farbe.cyan : Color.clear).frame(width: 3, height: 22)
+                    .shadow(color: Farbe.cyan.opacity(0.9), radius: 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -367,58 +488,95 @@ struct EinstellungsAnsicht: View {
     @ObservedObject var m: EinstellungsModell
 
     var body: some View {
-        if !m.entsperrt {
-            EntsperrenAnsicht(m: m)
-        } else {
-            VStack(spacing: 0) {
-                Picker("", selection: $m.reiter) {
-                    Text("Dienste").tag(0)
-                    Text("Allgemein").tag(1)
+        ZStack {
+            Hintergrund()
+            if !m.entsperrt {
+                EntsperrenAnsicht(m: m)
+            } else {
+                VStack(spacing: 0) {
+                    kopf
+                    leiste
+                    Rectangle().fill(Farbe.linie).frame(height: 1)
+                    if m.reiter == 0 { dienstReiter } else { AllgemeinAnsicht(m: m) }
+                    Rectangle().fill(Farbe.linie).frame(height: 1)
+                    fuss
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(10)
-                Divider()
-                if m.reiter == 0 { dienstReiter } else { AllgemeinAnsicht(m: m) }
-                Divider()
-                HStack {
-                    Text(m.meldung).foregroundStyle(m.meldung.hasPrefix("Gespeichert") ? Color.secondary : Color.red)
-                    Spacer()
-                    Button("Verwerfen") { m.laden(); m.meldung = "" }.disabled(!m.geaendert)
-                    Button("Speichern") { m.speichern() }.keyboardShortcut("s").disabled(!m.geaendert)
-                }
-                .padding(10)
             }
         }
+        .foregroundStyle(Farbe.text)
+        .tint(Farbe.cyan)
+        .environment(\.colorScheme, .dark)
+    }
+
+    var kopf: some View {
+        HStack(spacing: 14) {
+            Marke()
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Token-Proxy").font(.system(size: 20, weight: .semibold))
+                Text("LOKALER SCHLÜSSEL-PROXY").font(.system(size: 10, weight: .semibold)).tracking(1.6).foregroundStyle(Farbe.text2)
+            }
+            Spacer()
+            Fluss()
+        }
+        .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 14)
+    }
+
+    var leiste: some View {
+        HStack(spacing: 10) {
+            TabLeiste(auswahl: $m.reiter, eintraege: [("square.stack.3d.up.fill", "Dienste"), ("slider.horizontal.3", "Allgemein")])
+            Spacer()
+            Chip(text: "127.0.0.1:\(m.port)", farbe: Farbe.cyan)
+            Chip(text: m.geschuetzt ? "Config root-geschützt" : "Config ungeschützt", farbe: m.geschuetzt ? Farbe.gruen : Farbe.rot)
+            Chip(text: "v\(m.version)", farbe: Farbe.text2, punkt: false)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    var fuss: some View {
+        HStack(spacing: 10) {
+            if !m.meldung.isEmpty {
+                Chip(text: m.meldung, farbe: m.meldung.hasPrefix("Gespeichert") ? Farbe.gruen : Farbe.rot)
+            } else if m.geaendert {
+                Chip(text: "Ungespeicherte Änderungen", farbe: Farbe.orange)
+            }
+            Spacer()
+            Button("Verwerfen") { m.laden(); m.meldung = "" }.buttonStyle(KnopfStil()).disabled(!m.geaendert)
+            Button("Speichern") { m.speichern() }.buttonStyle(KnopfStil(art: .primaer)).keyboardShortcut("s").disabled(!m.geaendert)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
     }
 
     var dienstReiter: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
-                List(selection: $m.auswahl) {
-                    ForEach(m.dienste) { d in
-                        VStack(alignment: .leading) {
-                            Text(d.name)
-                            Text(d.art).font(.caption).foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(m.dienste) { d in
+                            DienstEintrag(d: d, aktiv: m.auswahl == d.id) { m.auswahl = d.id }
                         }
-                        .tag(d.id)
                     }
+                    .padding(12)
                 }
-                HStack(spacing: 0) {
-                    Button(action: m.dienstNeu) { Image(systemName: "plus").frame(width: 24, height: 20) }
-                    Button(action: m.dienstLoeschen) { Image(systemName: "minus").frame(width: 24, height: 20) }
-                        .disabled(m.auswahl == nil)
+                Rectangle().fill(Farbe.linie).frame(height: 1)
+                HStack(spacing: 8) {
+                    Button(action: m.dienstNeu) { Image(systemName: "plus") }.buttonStyle(QuadratKnopf())
+                    Button(action: m.dienstLoeschen) { Image(systemName: "minus") }.buttonStyle(QuadratKnopf()).disabled(m.auswahl == nil)
                     Spacer()
+                    Text("\(m.dienste.count) Dienste").font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
                 }
-                .buttonStyle(.borderless).padding(6)
+                .padding(10)
             }
-            .frame(minWidth: 180, idealWidth: 210, maxWidth: 280)
+            .frame(width: 240)
+            .background(Farbe.flaeche.opacity(0.45))
+            Rectangle().fill(Farbe.linie).frame(width: 1)
             Group {
                 if let i = m.dienste.firstIndex(where: { $0.id == m.auswahl }) {
-                    DienstAnsicht(d: $m.dienste[i])
+                    DienstAnsicht(d: $m.dienste[i], port: m.port)
                 } else {
                     Color.clear
                 }
             }
-            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -440,14 +598,19 @@ final class EinstellungsFenster: NSObject, NSWindowDelegate {
         modell.meldung = ""
         modell.sperrFehler = ""
         modell.laden()
-        let f = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
-                         styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        let f = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+                         styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         f.title = "Token-Proxy Einstellungen"
+        f.titlebarAppearsTransparent = true
+        f.titleVisibility = .hidden
+        f.appearance = NSAppearance(named: .darkAqua)
+        f.backgroundColor = Farbe.grundNS
+        f.minSize = NSSize(width: 820, height: 560)
         f.contentView = NSHostingView(rootView: EinstellungsAnsicht(m: modell))
         f.isReleasedWhenClosed = false
         f.delegate = self
         f.center()
-        f.setFrameAutosaveName("Einstellungen")
+        f.setFrameAutosaveName("Einstellungen2")
         f.makeKeyAndOrderFront(nil)
         fenster = f
     }
