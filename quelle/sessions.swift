@@ -34,8 +34,35 @@ enum LogArt { case ok, warnung, fehler, info }
 struct LogZeile: Identifiable {
     let id: Int
     let zeit: String
+    let tag: String?     // Kurzname der Anwendung, z. B. „Claude“
     let text: String
     let art: LogArt
+}
+
+/// „Claude Code · projekte/webshop“ wird „Claude“, „python3 export.py“ bleibt, „FancyBar“ bleibt.
+func kurzName(_ voll: String) -> String {
+    if voll.hasPrefix("Claude Code") { return "Claude" }
+    return voll.components(separatedBy: " · ").first ?? voll
+}
+
+/// Neues Format: „[Anwendung] Text“. Altes Format nur bei Statuszeilen: „Text -> 200 (Anwendung)“.
+func logTag(_ text: String) -> (tag: String?, rest: String) {
+    if text.hasPrefix("["), let ende = text.firstIndex(of: "]") {
+        let voll = String(text[text.index(after: text.startIndex)..<ende])
+        let rest = String(text[text.index(after: ende)...]).trimmingCharacters(in: .whitespaces)
+        return (kurzName(voll), rest)
+    }
+    if text.contains(" -> "), text.hasSuffix(")"), let auf = text.lastIndex(of: "(") {
+        let voll = String(text[text.index(after: auf)..<text.index(before: text.endIndex)])
+        let rest = String(text[..<auf]).trimmingCharacters(in: .whitespaces)
+        return (kurzName(voll), rest)
+    }
+    return (nil, text)
+}
+
+func tagFarbe(_ tag: String) -> Color {
+    let palette = [Farbe.cyan, Farbe.violett, Farbe.gruen, Farbe.orange]
+    return palette[tag.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % palette.count]
 }
 
 let SESSION_ALLE = "*"
@@ -70,7 +97,7 @@ func logArt(_ t: String) -> LogArt {
     let k = t.lowercased()
     if k.contains("abgelehnt") || k.contains("fehlgeschlagen") || k.contains("gesperrt") || k.contains("nicht erreichbar") { return .warnung }
     if k.contains("fehler") { return .fehler }
-    if k.hasPrefix("freigabe:") || k.contains("entsperrt") { return .ok }
+    if k.hasPrefix("freigabe") || k.contains("entsperrt") { return .ok }
     return .info
 }
 
@@ -80,7 +107,8 @@ func logZeilen(_ roh: [String], filter: String?, suche: String) -> [LogZeile] {
         if let f = filter, !f.isEmpty, !l.contains(f) { continue }
         if !suche.isEmpty, !l.localizedCaseInsensitiveContains(suche) { continue }
         let text = l.count > 20 ? String(l.dropFirst(20)) : l
-        aus.append(LogZeile(id: i, zeit: String(l.prefix(19)), text: text, art: logArt(text)))
+        let t = logTag(text)
+        aus.append(LogZeile(id: i, zeit: String(l.prefix(19)), tag: t.tag, text: t.rest, art: logArt(t.rest)))
     }
     return Array(aus.suffix(400))
 }
@@ -174,6 +202,9 @@ struct LogListe: View {
                         Text(String(z.zeit.dropFirst(11))).font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
                         Circle().fill(logFarbe(z.art)).frame(width: 6, height: 6).padding(.top, 4)
                             .shadow(color: logFarbe(z.art).opacity(0.8), radius: 3)
+                        if let tag = z.tag {
+                            Text("[\(tag)]").font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(tagFarbe(tag))
+                        }
                         Text(z.text).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Farbe.text)
                             .textSelection(.enabled)
                         Spacer(minLength: 0)

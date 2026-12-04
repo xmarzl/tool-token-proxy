@@ -265,7 +265,7 @@ final class Freigaben {
     }
 
     private func dialog(_ app: Anwendung, dienst: String, minuten: Double) {
-        log("Touch ID angefragt: \(app.name) (PID \(app.pid), \(app.aufrufer), \(dienst))")
+        log("[\(app.name)] Touch ID angefragt (PID \(app.pid), \(app.aufrufer), \(dienst))")
         let ctx = LAContext()
         ctx.localizedCancelTitle = "Ablehnen"
         let grund = "\(app.name) für \(Int(minuten)) min freizugeben (\(app.aufrufer), \(dienst))"
@@ -293,8 +293,8 @@ final class Freigaben {
         }
         let liste = wartend.removeValue(forKey: app.schluessel) ?? []
         lock.unlock()
-        log(ok ? "Freigabe: \(app.name) (PID \(app.pid)) für \(Int(minuten)) min"
-               : "abgelehnt: \(app.name) (PID \(app.pid)), \(grundAblehnung), \(Int(SPERRE_SEKUNDEN)) s gesperrt")
+        log(ok ? "[\(app.name)] Freigabe für \(Int(minuten)) min (PID \(app.pid))"
+               : "[\(app.name)] abgelehnt (PID \(app.pid)), \(grundAblehnung), \(Int(SPERRE_SEKUNDEN)) s gesperrt")
         liste.forEach { $0(ok) }
         DispatchQueue.main.async { self.geaendert?() }
     }
@@ -310,7 +310,7 @@ final class Freigaben {
         lock.lock()
         let e = aktiv.removeValue(forKey: schluessel)
         lock.unlock()
-        if let e { log("widerrufen: \(e.app.name) (PID \(e.app.pid))") }
+        if let e { log("[\(e.app.name)] widerrufen (PID \(e.app.pid))") }
     }
 
     func alleWiderrufen() {
@@ -803,7 +803,7 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         let geheim = geheimliste()
         werte = []
         auth = []
-        log("\(methode) \(name)/\(rest.prefix(80)) -> \(status) (\(app.name))")
+        log("[\(app.name)] \(methode) \(name)/\(rest.prefix(80)) -> \(status)")
         let gefiltert = rkopf.filter { !STRIP_RESP.contains($0.0.lowercased()) }
         return Antwort(status: status, kopf: gefiltert, body: scrub(rbody, geheim))
     } catch ProxyFehler.deaktiviert(let grund) {
@@ -815,7 +815,7 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         log("\(name): Passwortmanager nicht verfügbar (\(grund))")
         return json(503, ["fehler": "Passwortmanager nicht verfügbar: Bitwarden gesperrt oder 1Password-Freigabe fehlt"])
     } catch {
-        log("\(methode) \(name)/\(rest.prefix(80)) -> Fehler \((error as NSError).code)")
+        log("[\(app.name)] \(methode) \(name)/\(rest.prefix(80)) -> Fehler \((error as NSError).code)")
         return json(502, ["fehler": "\(name) nicht erreichbar: \((error as NSError).localizedDescription)"])
     }
 }

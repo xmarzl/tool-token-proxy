@@ -218,5 +218,6 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Menü: Panel zeigt die 3 jüngsten Freigaben. „Weitere anzeigen“ öffnet das Sessions-Fenster. Dasselbe steht in den Einstellungen im Reiter „Aktive Sessions“.
 - Das Sessions-Fenster ist nur lesend. Widerrufen geht dort je Session.
 - Log je Session: Zeilen, die den Anwendungsnamen enthalten (zwei Sessions im selben Ordner teilen sich den Namen).
+- Logzeilen beginnen ab 2.8 mit der Anwendung in eckigen Klammern: `[Claude Code · projekte/webshop] GET github/user -> 200`. Das Fenster kürzt auf `[Claude]`. Ältere Zeilen mit der Anwendung am Ende zeigt das Fenster ebenfalls vorn.
 - „Log öffnen“ zeigt das Ende der Logdatei im eigenen Fenster (letzte 200 KB). Die volle Datei wird nie geladen.
 - Menü-Panel: Linksklick. Rechtsklick oder Optionstaste öffnen das native Menü.

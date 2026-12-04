@@ -194,20 +194,21 @@ let DEMO_SESSIONS: [FreigabeZeile] = [
 ]
 
 let DEMO_LOG: [String] = [
-    "2026-12-04 21:58:12 Touch ID angefragt: Claude Code · projekte/webshop (PID 41873, curl, github)",
-    "2026-12-04 21:58:15 Freigabe: Claude Code · projekte/webshop (PID 41873) für 10 min",
+    "2026-12-04 21:58:12 [Claude Code · projekte/webshop] Touch ID angefragt (PID 41873, curl, github)",
+    "2026-12-04 21:58:15 [Claude Code · projekte/webshop] Freigabe für 10 min (PID 41873)",
     "2026-12-04 21:58:16 Passwortmanager: 1 Wert(e) in 1.2 s",
-    "2026-12-04 21:58:17 GET github/user -> 200 (Claude Code · projekte/webshop)",
+    "2026-12-04 21:58:17 [Claude Code · projekte/webshop] GET github/user -> 200",
     "2026-12-04 21:58:41 Passwortmanager: 1 Wert(e) in 0.9 s",
-    "2026-12-04 21:58:42 GET github/repos/demo/shop/issues -> 200 (Claude Code · projekte/webshop)",
+    "2026-12-04 21:58:42 [Claude Code · projekte/webshop] GET github/repos/demo/shop/issues -> 200",
     "2026-12-04 21:59:03 Passwortmanager: 1 Wert(e) in 1.0 s",
-    "2026-12-04 21:59:04 GET notion/v1/pages/abc -> 404 (Claude Code · projekte/webshop)",
-    "2026-12-04 21:59:30 Touch ID angefragt: python3 export.py (PID 52017, python3, bing)",
-    "2026-12-04 21:59:33 Freigabe: python3 export.py (PID 52017) für 10 min",
-    "2026-12-04 21:59:34 GET bing/webmaster/api.svc/json/GetQueryStats -> 200 (python3 export.py)",
-    "2026-12-04 22:00:08 GET github/repos/demo/shop/pulls -> 200 (Claude Code · projekte/webshop)",
-    "2026-12-04 22:01:19 GET notion/v1/search -> 502 (Claude Code · projekte/webshop)",
-    "2026-12-04 22:01:44 GET github/user/emails -> 200 (Claude Code · projekte/webshop)",
+    "2026-12-04 21:59:04 [Claude Code · projekte/webshop] GET notion/v1/pages/abc -> 404",
+    "2026-12-04 21:59:30 [python3 export.py] Touch ID angefragt (PID 52017, python3, bing)",
+    "2026-12-04 21:59:33 [python3 export.py] Freigabe für 10 min (PID 52017)",
+    "2026-12-04 21:59:34 [python3 export.py] GET bing/webmaster/api.svc/json/GetQueryStats -> 200",
+    "2026-12-04 22:00:08 [Claude Code · projekte/webshop] GET github/repos/demo/shop/pulls -> 200",
+    "2026-12-04 22:00:31 [Terminal] GET searchconsole/webmasters/v3/sites -> 200",
+    "2026-12-04 22:01:19 [Claude Code · projekte/webshop] GET notion/v1/search -> 502",
+    "2026-12-04 22:01:44 [Claude Code · projekte/webshop] GET github/user/emails -> 200",
 ]
 
 @MainActor func demoSessions() -> SessionsModell {
