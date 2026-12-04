@@ -100,7 +100,7 @@ Alle anderen Codes kommen vom Dienst selbst.
 - Browser-Anfragen (`Origin`, `Sec-Fetch-Mode`) und fremder Host: 403
 - Folgt keinen Redirects
   - Grund: Schlüssel ginge an fremden Host
-- Werte, die ein Dienst zurückspiegelt, ersetzt der Proxy durch `<Bitwarden>`
+- Werte, die ein Dienst zurückspiegelt, ersetzt der Proxy durch `<Passwortmanager>` (nur exakte Werte ab 6 Byte)
 - Werte nur für eine Anfrage im Speicher, danach verworfen
 - Log `~/Library/Logs/token-proxy.log`: Methode, Dienst, Pfad (80 Zeichen), Status, Anwendung. Nie Werte. Nie Query.
 

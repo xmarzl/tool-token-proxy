@@ -1,20 +1,290 @@
-# Token-Proxy
+<p align="center">
+  <img src="docs/bilder/logo.png" alt="Token-Proxy" width="120">
+</p>
 
-## Was es ist
-- Menüleisten-App für macOS (Swift), Adresse 127.0.0.1:8700.
-- Setzt API-Schlüssel aus Bitwarden oder 1Password in Anfragen ein.
-- Freigabe je Anwendung per Touch ID.
+<h1 align="center">Token-Proxy</h1>
 
-## Aufbau
+<p align="center">
+  <b>API-Schlüssel aus 1Password oder Bitwarden nutzen, ohne dass eine KI sie je zu sehen bekommt.</b><br>
+  Lokaler Proxy für macOS. Der Schlüssel verlässt den Passwortmanager nur im Speicher des Proxys.
+</p>
+
+<p align="center">
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-blue">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-ohne%20Abh%C3%A4ngigkeiten-orange">
+  <img alt="Lizenz" src="https://img.shields.io/badge/Lizenz-PolyForm%20Noncommercial-lightgrey">
+</p>
+
+---
+
+## Das Problem
+
+KI-Agenten wie Claude Code, Skripte und Automationen brauchen Zugang zu APIs.
+Der übliche Weg legt den Schlüssel dorthin, wo die KI ihn lesen kann.
+
+- `.env`-Datei im Projekt
+- Umgebungsvariable in der Shell
+- Schlüssel im Prompt oder in der Konfiguration des Agenten
+- Ausgabe von `op read` oder `bw get` im Terminal des Agenten
+
+Was die KI lesen kann, landet im Kontext. Von dort kann es in Logs, Transkripten und Antworten auftauchen.
+
+## Die Lösung
+
+Die KI kennt nur eine Adresse. Den Schlüssel kennt nur der Proxy.
+
+```
+curl http://127.0.0.1:8700/github/user
+```
+
+Der Aufruf enthält keinen Schlüssel. Der Proxy setzt ihn erst auf dem Weg zur API ein.
+
+```mermaid
+sequenceDiagram
+    participant K as KI-Agent oder Skript
+    actor D as Du
+    participant P as Token-Proxy
+    participant M as 1Password / Bitwarden
+    participant A as API (https)
+
+    K->>P: GET 127.0.0.1:8700/github/user (ohne Schlüssel)
+    P->>D: Touch ID: "Claude Code · projekte/webshop für 10 min freigeben?"
+    D-->>P: Finger auf dem Sensor
+    P->>M: Schlüssel holen (nur der Proxy fragt)
+    M-->>P: Schlüssel, nur im Speicher des Proxys
+    P->>A: GET /user mit Authorization-Header
+    A-->>P: Antwort
+    P-->>K: Antwort, Schlüssel darin geschwärzt
+```
+
+| Was die KI sieht | Was die KI nie sieht |
+|---|---|
+| Adresse `127.0.0.1:8700/<dienst>/<pfad>` | Den Schlüssel selbst |
+| Antwort der API | Den Authorization-Header |
+| Liste der Dienstnamen (`/_status`) | Master-Passwort und Session-Key |
+| Fehlercode bei Ablehnung | Inhalt des Tresors |
+
+## Schutz im Überblick
+
+| Bedrohung | Wirkung |
+|---|---|
+| KI durchsucht Dateien, Umgebung, Prompt | Dort liegt kein Schlüssel. Die Config enthält nur Verweise wie `op://Tresor/Eintrag/Feld`. |
+| KI ruft den Proxy ohne Erlaubnis auf | Touch ID erscheint. Ohne Bestätigung gibt es keine Antwort und 60 s Sperre. |
+| KI ändert die Config und biegt einen Dienst auf einen fremden Host um | Die Config gehört root. Schreiben ist ohne Administrator-Passwort unmöglich. |
+| KI tauscht Programm oder LaunchAgent aus | Beides liegt unter `/Library/` und gehört root. |
+| Webseite im Browser ruft `localhost:8700` auf | Anfragen mit `Origin`-Header oder fremdem Host antwortet der Proxy mit 403. |
+| API spiegelt den Schlüssel in der Antwort zurück | Der Proxy ersetzt ihn durch `<Passwortmanager>`. |
+| API antwortet mit Weiterleitung auf einen anderen Host | Der Proxy folgt keinem Redirect. Der Schlüssel geht nur an den Host aus der Config. |
+| Log verrät Werte | Das Log enthält Methode, Dienst, Pfad, Status, Anwendung. Nie Werte, nie Query. |
+
+Jede Zeile lässt sich im Quellcode nachlesen (`quelle/main.swift`, `quelle/einstellungen.swift`).
+Die Grenzen stehen weiter unten ohne Beschönigung.
+
+## Die Root-Datei
+
+Alles, was den Proxy steuert, liegt unter `/Library/Application Support/token-proxy/` und gehört `root`.
+Auszug aus `ls -ld`, Spalten gekürzt:
+
+```
+$ ls -ld "/Library/Application Support/token-proxy" \
+         "/Library/Application Support/token-proxy/config.json" \
+         "/Library/Application Support/token-proxy/Token-Proxy.app" \
+         /Library/LaunchAgents/com.breathworkspace.token-proxy.plist
+drwxr-xr-x  root  wheel  /Library/Application Support/token-proxy
+-rw-r--r--  root  wheel  /Library/Application Support/token-proxy/config.json
+drwxr-xr-x  root  wheel  /Library/Application Support/token-proxy/Token-Proxy.app
+-rw-r--r--  root  wheel  /Library/LaunchAgents/com.breathworkspace.token-proxy.plist
+```
+
+Schreibversuch als normaler Benutzer (04.12.2026, Rechner des Autors, Ausgabe gekürzt):
+
+```
+$ : >> "/Library/Application Support/token-proxy/config.json"
+permission denied: /Library/Application Support/token-proxy/config.json
+$ rm "/Library/Application Support/token-proxy/config.json"
+rm: /Library/Application Support/token-proxy/config.json: Permission denied
+```
+
+Der Proxy prüft das bei jeder Anfrage selbst (`Konfig.geschuetzt()`).
+Die Config zählt nur, wenn alle Bedingungen stimmen. Sonst antwortet der Proxy mit 503 und gibt nichts heraus.
+
+- Datei gehört root
+- Datei ist kein Symlink
+- Datei ist für Gruppe und andere nicht schreibbar
+- Ordner gehört root
+- Ordner ist für Gruppe und andere nicht schreibbar
+
+Warum das wichtig ist: Dienste stehen nur in der Config.
+Könnte eine KI die Config ändern, bräuchte sie keinen Schlüssel zu lesen.
+Sie könnte einen Dienst mit eigener Adresse anlegen und den Proxy den Schlüssel dorthin schicken lassen.
+Die Root-Eigentümerschaft schließt diesen Weg.
+
+Was in der Config steht, ist kein Geheimnis. Sie darf lesbar sein.
+
+```json
+{
+  "dienste": {
+    "github": { "basis": "https://api.github.com", "art": "bearer", "schluessel": ["token_github"] }
+  },
+  "refs": {
+    "token_github": "op://Entwicklung/GitHub/token"
+  },
+  "freigabe_minuten": 10
+}
+```
+
+Das Beispiel ist erfunden. Eine echte Config enthält Dienstnamen und Verweise, nie Schlüsselwerte.
+
+## So sieht es aus
+
+Die Bilder sind die echten Ansichten der App, gezeichnet mit erfundenen Beispieldaten.
+`werkzeuge/bilder-rendern.sh` erzeugt sie neu. Das Skript liest weder Config noch Log noch Passwortmanager.
+
+### Einstellungen: Dienste und Verweise
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/einstellungen-dienste-dunkel.png">
+  <img src="docs/bilder/einstellungen-dienste-hell.png" alt="Einstellungsfenster, Reiter Dienste: links die Liste der Dienste, rechts Name, Basis-URL, Art und der Verweis op://Entwicklung/GitHub/token" width="760">
+</picture>
+
+Pro Dienst stehen dort Name, Basis-URL (nur `https://`), Art der Anmeldung und der Verweis auf den Tresor-Eintrag.
+Der Schlüssel selbst erscheint nie, nur der Verweis.
+
+Arten der Anmeldung: `bearer`, `basic`, `header:<Name>`, `query:<Name>`, `google-oauth`, `helpscout`.
+
+### Einstellungen sind gesperrt
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/einstellungen-gesperrt-dunkel.png">
+  <img src="docs/bilder/einstellungen-gesperrt-hell.png" alt="Gesperrtes Einstellungsfenster mit Schloss, Knopf Mit Touch ID entsperren und Passwortfeld" width="440">
+</picture>
+
+Das Fenster öffnet nur nach Touch ID oder GUI-Passwort.
+Das Passwort liegt als PBKDF2-SHA256-Hash (300 000 Runden) in der Config.
+Beim Schließen sperrt das Fenster wieder.
+Speichern schreibt die Config als root. macOS fragt dafür das Administrator-Passwort.
+
+### Einstellungen: Allgemein
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/einstellungen-allgemein-dunkel.png">
+  <img src="docs/bilder/einstellungen-allgemein-hell.png" alt="Einstellungsfenster, Reiter Allgemein: Port, Freigabedauer, Pfade zu op und bw, Bitwarden-Sitzung, GUI-Passwort" width="760">
+</picture>
+
+### Menüleiste
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/menueleiste-dunkel.png">
+  <img src="docs/bilder/menueleiste-hell.png" alt="Menü des Token-Proxy mit zwei aktiven Freigaben, Untermenü Widerrufen und den Einträgen Alle Freigaben widerrufen, Bitwarden sperren, Einstellungen, Log öffnen" width="620">
+</picture>
+
+Das Menü ist ein Nachbau mit denselben Texten wie im Programm (`menuNeedsUpdate`).
+Es zeigt jede aktive Freigabe mit Restzeit.
+Ein Klick auf Widerrufen entzieht sie sofort.
+
+## Freigabe per Touch ID
+
+Jede Anwendung braucht eine eigene Freigabe, gilt 10 Minuten und lässt sich jederzeit widerrufen.
+
+- Anwendung ist die nächste Claude-Session, sonst die oberste App, sonst der oberste Prozess unter `launchd`.
+- Jede Claude-Session fragt einzeln. Eine Freigabe überträgt sich nicht auf andere Sessions.
+- Der Dialog nennt Anwendung, aufrufendes Skript und Dienst.
+- Ablehnen sperrt die Anwendung 60 s.
+- Keine Antwort in 120 s gilt als Ablehnung.
+- Die Anwendung erkennt der Proxy am Prozess hinter der TCP-Verbindung (`quelle/peer.c`).
+
+Dialogtext:
+
+```
+Claude Code · projekte/webshop für 10 min freizugeben (curl, github)
+```
+
+## Installation
+
+Voraussetzung: macOS 14 oder neuer, Xcode Command Line Tools, 1Password-CLI (`op`) oder Bitwarden-CLI (`bw`).
+
+1. Passwortmanager vorbereiten
+   - 1Password: App, Einstellungen, Entwickler, CLI-Integration einschalten
+   - Bitwarden: `bw config server <URL>` (nur bei eigenem Server), dann `bw login`
+2. Startconfig anlegen unter `~/.config/token-proxy/config.json` (Aufbau wie im Beispiel oben)
+3. Bauen und geschützt installieren
+
+```
+git clone https://github.com/xmarzl/tool-token-proxy.git
+cd tool-token-proxy
+zsh quelle/build.sh
+zsh werkzeuge/installieren-geschuetzt.sh
+```
+
+Das Installationsskript fragt einmal nach dem sudo-Passwort. Es erledigt dann diese Schritte:
+
+- kopiert App und Config nach `/Library/Application Support/token-proxy/`
+- setzt Besitzer `root:wheel` und entzieht anderen das Schreibrecht
+- legt den LaunchAgent unter `/Library/LaunchAgents/` an
+- legt die Verknüpfung `/Applications/Token-Proxy.app` an (Finder, Spotlight)
+- löscht die Startconfig im Home-Ordner
+- startet den Proxy
+
+Das Skript ist nur für die Erstinstallation.
+Bei bestehender Installation würde es die Config überschreiben.
+Dafür gilt `zsh werkzeuge/programm-aktualisieren.sh` nach dem Bauen.
+
+Danach lassen sich Dienste im Einstellungsfenster pflegen (Menüleiste, Einstellungen).
+Updates kommen über das Menü (Nach Updates suchen). Installiert wird nie still.
+
+Ausführliche Doku: [`docs/NUTZUNG.md`](docs/NUTZUNG.md)
+
+## Dem Agenten den Weg zeigen
+
+In die Anweisungen des Agenten (zum Beispiel `CLAUDE.md`) gehört die Adresse, nie ein Schlüssel.
+
+```
+APIs erreichst du über http://127.0.0.1:8700/<dienst>/<pfad>.
+Der Proxy setzt die Anmeldung ein. Rufe nie op, bw oder security selbst auf.
+Beim ersten Aufruf bestätigt der Benutzer per Touch ID. Timeout mindestens 150 s.
+```
+
+Empfehlung für Claude Code: Die direkten Wege zu den Passwortmanagern sperren.
+Das ist eine Regel im Agenten, kein harter Schutz (siehe Grenzen).
+
+```json
+{
+  "permissions": {
+    "deny": ["Bash(op:*)", "Bash(bw:*)"]
+  }
+}
+```
+
+## Grenzen
+
+Der Proxy hält Schlüssel aus dem Kontext der KI heraus. Er macht eine KI nicht harmlos.
+
+| Grenze | Folge | Gegenmittel |
+|---|---|---|
+| Eine Freigabe gilt für die Anwendung und alle Dienste, nicht für einen einzelnen. Der Dialog nennt nur den ersten. | Innerhalb der 10 Minuten kann die Anwendung jeden konfigurierten Dienst aufrufen. | Freigabedauer klein halten. Nicht gemeinsam genutzte Dienste in getrennten Sessions nutzen. |
+| Die KI sieht den Schlüssel nicht, kann ihn aber nutzen. | Mit freigegebener Session kann sie die API mit den Rechten des Schlüssels aufrufen. | Schlüssel mit minimalen Rechten anlegen (nur lesen, nur ein Projekt). |
+| Der Proxy ersetzt den Schutz des Passwortmanagers nicht. | Ein Agent, der `op` oder `bw` selbst aufruft, umgeht den Proxy. 1Password und Bitwarden fragen dann nach eigener Anmeldung. | Regeln im Agenten (siehe oben). Biometrie im Passwortmanager aktiv lassen. |
+| Das Schwärzen erkennt nur den exakten Wert (mindestens 6 Bytes). | Base64, URL-kodiert oder geteilt zurückgespiegelte Schlüssel bleiben sichtbar. | Dienste meiden, die Schlüssel zurückgeben. |
+| Bitwarden: Der Session-Key steht während eines Abrufs in der Umgebung des `bw`-Prozesses. | Prozesse desselben Benutzers könnten ihn in dieser Zeit lesen. | 1Password nutzen. Dort entfällt das. |
+| Die Config ist lesbar (Modus 644). | Dienstnamen und Verweise sind sichtbar. Werte stehen nicht darin. | Verweise ohne sprechende Namen wählen, wenn schon das stört. |
+| Wer das Administrator-Passwort kennt, ändert alles. | Der Schutz endet bei root. | Das Passwort nie in der Reichweite einer KI ablegen. |
+| Die App ist ad-hoc signiert, nicht notarisiert. | macOS-Gatekeeper kennt sie nicht. Selbst gebaut ist das gewollt. | Aus dem Quellcode bauen und lesen. |
+| Die Update-Prüfsumme liegt im selben Repo wie das Update. | Sie schützt vor kaputten Downloads, nicht vor einem gekaperten GitHub-Konto. | Updates von Hand per `git pull` und Selbstbau. |
+| Kein unabhängiges Audit. Getestet nur auf macOS 27 auf dem Rechner des Autors. | Fehler sind möglich. | Quellcode lesen. Probleme als Issue melden. |
+
+## Aufbau des Repos
+
 | Ordner | Inhalt |
 |---|---|
 | `quelle/` | Swift, C, Plist, `build.sh` |
-| `werkzeuge/` | Installer, Einrichtung Google Search Console |
-| `docs/NUTZUNG.md` | Aufruf, Freigabe, Fehlercodes |
+| `werkzeuge/` | Installer, Update, Einrichtung Google Search Console, `bilder-rendern.sh` |
+| `docs/NUTZUNG.md` | Aufruf, Freigabe, Fehlercodes, Dienste |
+| `docs/bilder/` | Bilder dieser README |
+| `dist/<Version>/` | Release-Dateien mit SHA-256 für das Selbst-Update |
 
-## Nicht im Repo
-- `config.json` (liegt root-geschützt unter `/Library/Application Support/token-proxy/`)
-- Schlüssel, Tokens, Passwörter
+Nie im Repo: `config.json` und alles mit Schlüsseln, Tokens oder Passwörtern (`.gitignore`).
 
 ## Lizenz
-- PolyForm Noncommercial 1.0.0, siehe `LICENSE`.
+
+PolyForm Noncommercial 1.0.0, siehe [`LICENSE`](LICENSE).
+Private und nichtkommerzielle Nutzung ist frei. Kommerzielle Nutzung braucht eine Absprache mit dem Autor.
