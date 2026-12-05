@@ -222,4 +222,37 @@ TOKEN_PROXY_PORT=8701 ~/Applications/Token-Proxy.app/Contents/MacOS/Token-Proxy
 - Widerrufen ist ein Schild-Knopf mit X, in Panel und Sessions-Fenster (ab 2.9).
 - Logzeilen beginnen ab 2.8 mit der Anwendung in eckigen Klammern: `[Claude Code · projekte/webshop] GET github/user -> 200`. Das Fenster kürzt auf `[Claude]`. Ältere Zeilen mit der Anwendung am Ende zeigt das Fenster ebenfalls vorn.
 - „Log öffnen“ zeigt das Ende der Logdatei im eigenen Fenster (letzte 200 KB). Die volle Datei wird nie geladen.
-- Menü-Panel: Linksklick. Rechtsklick oder Optionstaste öffnen das native Menü.
+- Menü-Panel: Kein Tastaturfokus auf Einträgen, Leertaste, Return und Enter werden verschluckt (nur Mausklick löst aus, Esc schließt, ⌘, und ⌘Q gelten). Menü-Panel: Linksklick. Rechtsklick oder Optionstaste öffnen das native Menü.
+
+## Dienst-Regeln (ab 3.0)
+- Je Dienst in `config.json` unter `regeln`:
+```
+"github": {
+  "basis": "https://api.github.com", "art": "bearer", "schluessel": ["token_github"],
+  "testpfad": "user",
+  "regeln": {
+    "standard": "alles",
+    "anwendungen": { "Claude Code": "lesen", "python3 export.py": "gesperrt" },
+    "gesperrt": ["PATCH repos/*/*/git/refs/heads/main", "DELETE repos/**"]
+  }
+}
+```
+- `standard` und Werte unter `anwendungen`: `alles`, `lesen` (GET, HEAD, OPTIONS), `gesperrt`. Unbekannter Wert gilt als `gesperrt`.
+- Anwendungen passen nach Namensanfang, der längste Anfang gewinnt, Groß- und Kleinschreibung egal. `Claude Code` trifft jede Claude-Session.
+- `gesperrt`: Zeilen `METHODE muster`, Methode `*` für alle. `*` = ein Pfadteil, `**` = beliebig tief, `?` = ein Zeichen. Ungültige Zeile sperrt den Dienst.
+- Der Pfad wird vor dem Vergleich dekodiert. Verboten sind `..`, `%2f`, `%5c`, `%25`, `%00`, Backslash und Steuerzeichen.
+- Verboten: 403 mit `Regel: …`, Log `[Anwendung] GET dienst/pfad -> 403 (Regel: …)`. Kein Touch-ID-Dialog.
+- Bei aktiven Regeln fehlen `X-HTTP-Method-Override`, `X-Method-Override` und `X-HTTP-Method` in der weitergeleiteten Anfrage.
+- `#` und `;` im Pfad sind verboten. Vor Touch ID läuft eine zweite Prüfung auf dem Pfad der gebauten URL.
+- Header, deren Name `method` enthält (auch mit Unterstrich), fehlen bei aktiven Regeln.
+- Gleich lange Anwendungsanfänge (nur Groß-/Kleinschreibung verschieden): der strengste Modus gilt. Falsche Typen in `regeln` (Text statt Liste, Liste statt Objekt) sperren den Dienst.
+- Empfehlung: `standard` auf `lesen`, Ausnahmen lockern. Anwendungen erkennt der Proxy am Namen, ein umbenanntes Programm bekommt den Standard.
+- Test: `Token-Proxy --regeln-test` (53 Prüfungen).
+
+## Hinweise, Warnung, Notfall, Verbindungstest (ab 3.0)
+- `benachrichtigungen` (Standard an): macOS-Hinweis bei Freigabe, Ablehnung, Regel-Blockade, Passwortmanager-Fehler, Notfall, Warnung.
+- `warnung_aktiv` (Standard an) und `warnung_anfragen` (Standard 60): Warnung, wenn eine Anwendung mehr Anfragen pro 60 Sekunden stellt. Höchstens eine Warnung je Anwendung und 5 Minuten. Log `[Anwendung] Warnung: n Anfragen in 60 s`.
+- `notfall_taste` (Standard an): ⌃⌥⌘X und Menüpunkt „Notfall: alles sperren“. Widerruft alle Freigaben, verwirft Google-Tokens, `bw lock`, `op signout --all` und sperrt neue Anfragen 10 Minuten (403 „Notfall-Sperre aktiv“). Aufheben: Menüpunkt „Notfall-Sperre aufheben“. Log `NOTFALL (…)`.
+- `testpfad` je Dienst und Knopf „Verbindung testen“ im Reiter Dienste. Testet auch ungespeicherte Verweise. Ergebnis: Status und Dauer, nie der Inhalt.
+- Gehärtet bauen: `zsh quelle/build.sh --gehaertet` (Hardened Runtime, noch nicht Standard).
+

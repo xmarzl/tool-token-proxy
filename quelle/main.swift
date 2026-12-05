@@ -29,6 +29,8 @@ struct Dienst {
     let basis: String
     let art: String
     let schluessel: [String]
+    var regeln = Regeln()
+    var testpfad = ""
 }
 
 let STRIP_REQ: Set<String> = ["host", "authorization", "private-token", "x-n8n-api-key", "content-length",
@@ -46,6 +48,10 @@ struct Konfig {
     var freigabeMinuten = 10.0
     var freigabeGleitend = false
     var updatePruefung = true
+    var benachrichtigungen = true
+    var warnungAktiv = true
+    var warnungAnfragen = 60
+    var notfallTaste = true
     var bwAktiv = false   // Bitwarden freigeschaltet: Schalter in der Config, sonst installiert und genutzt
     var opAktiv = false   // 1Password freigeschaltet, gleiche Regel
 
@@ -75,7 +81,10 @@ struct Konfig {
                       let a = v["art"] as? String, let sk = v["schluessel"] as? [String] else { continue }
                 let noetig = (a == "basic" || a == "helpscout") ? 2 : (a == "google-oauth" ? 3 : 1)
                 guard sk.count == noetig, a == "bearer" || a == "basic" || a == "google-oauth" || a == "helpscout" || a.hasPrefix("header:") || a.hasPrefix("query:") else { continue }
-                k.dienste[n] = Dienst(basis: b.hasSuffix("/") ? String(b.dropLast()) : b, art: a, schluessel: sk)
+                var dienst = Dienst(basis: b.hasSuffix("/") ? String(b.dropLast()) : b, art: a, schluessel: sk)
+                dienst.regeln = Regeln.aus(v["regeln"])
+                dienst.testpfad = (v["testpfad"] as? String) ?? ""
+                k.dienste[n] = dienst
             }
         }
         if let p = j["port"] as? Int { k.port = p }
@@ -83,6 +92,10 @@ struct Konfig {
         if let r = j["refs"] as? [String: String] { k.refs = r }
         if let m = j["freigabe_minuten"] as? Double, m > 0 { k.freigabeMinuten = m }
         if let g = j["freigabe_gleitend"] as? Bool { k.freigabeGleitend = g }
+        if let b = j["benachrichtigungen"] as? Bool { k.benachrichtigungen = b }
+        if let b = j["warnung_aktiv"] as? Bool { k.warnungAktiv = b }
+        if let n = j["warnung_anfragen"] as? Int, n > 0 { k.warnungAnfragen = n }
+        if let b = j["notfall_taste"] as? Bool { k.notfallTaste = b }
         k.bwAktiv = anbieterAktiv(j["bitwarden_aktiv"], refs: k.refs, praefix: "bw://", programm: k.bw)
         k.opAktiv = anbieterAktiv(j["onepassword_aktiv"], refs: k.refs, praefix: "op://", programm: k.op)
         if let e = ProcessInfo.processInfo.environment["TOKEN_PROXY_PORT"], let p = Int(e) { k.port = p }
@@ -161,6 +174,7 @@ struct Anwendung {
     let name: String        // „Claude Code · personal/marcell“, „FancyBar“
     let pid: Int32
     let aufrufer: String    // „python3 notion_lib.py“
+    var pfad = ""           // Programm des Ankerprozesses, erscheint im Touch-ID-Dialog
 }
 
 func arbeitsordner(_ pid: Int32) -> String {
@@ -202,17 +216,17 @@ func anwendungFinden(_ clientPid: Int32) -> Anwendung? {
     let aufrufer = kurzbefehl(client)
     if let c = kette.first(where: istClaude) {
         let ordner = arbeitsordner(c.pid).split(separator: "/").suffix(2).joined(separator: "/")
-        return Anwendung(schluessel: "\(c.pid)-\(c.start)", name: "Claude Code · \(ordner)", pid: c.pid, aufrufer: aufrufer)
+        return Anwendung(schluessel: "\(c.pid)-\(c.start)", name: "Claude Code · \(ordner)", pid: c.pid, aufrufer: aufrufer, pfad: c.pfad)
     }
     if let i = kette.firstIndex(where: { bundlePfad($0.pfad) != nil }), let b = bundlePfad(kette[i].pfad) {
         var j = i
         while j + 1 < kette.count, bundlePfad(kette[j + 1].pfad) == b { j += 1 }
         let a = kette[j]
         let name = (FileManager.default.displayName(atPath: b) as NSString).deletingPathExtension
-        return Anwendung(schluessel: "\(a.pid)-\(a.start)", name: name, pid: a.pid, aufrufer: aufrufer)
+        return Anwendung(schluessel: "\(a.pid)-\(a.start)", name: name, pid: a.pid, aufrufer: aufrufer, pfad: b)
     }
     let a = kette[kette.count - 1]
-    return Anwendung(schluessel: "\(a.pid)-\(a.start)", name: kurzbefehl(a), pid: a.pid, aufrufer: aufrufer)
+    return Anwendung(schluessel: "\(a.pid)-\(a.start)", name: kurzbefehl(a), pid: a.pid, aufrufer: aufrufer, pfad: a.pfad)
 }
 
 // MARK: - Freigaben per Touch ID
@@ -265,18 +279,24 @@ final class Freigaben {
     }
 
     private func dialog(_ app: Anwendung, dienst: String, minuten: Double) {
+        var ok = false
+        var grundAblehnung = "Notfall-Sperre"
+        // Während der Notfall-Sperre gibt es keinen Dialog. Ein Dialog, der schon offen war, zählt nach der Antwort als abgelehnt.
+        if NOTFALL.aktiv {
+            abschliessen(app, ok: false, grund: grundAblehnung, minuten: minuten, dienst: dienst)
+            return
+        }
         log("[\(app.name)] Touch ID angefragt (PID \(app.pid), \(app.aufrufer), \(dienst))")
         let ctx = LAContext()
         ctx.localizedCancelTitle = "Ablehnen"
-        let grund = "\(app.name) für \(Int(minuten)) min freizugeben (\(app.aufrufer), \(dienst))"
+        let ort = app.pfad.isEmpty ? "" : " – " + app.pfad.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        let grund = "\(app.name) für \(Int(minuten)) min freizugeben (\(app.aufrufer), \(dienst))\(ort)"
         let sem = DispatchSemaphore(value: 0)
         let antwort = Kasten()
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: grund) { ok, fehler in
             antwort.setzen(ok, fehler?.localizedDescription)
             sem.signal()
         }
-        var ok: Bool
-        var grundAblehnung: String
         if sem.wait(timeout: .now() + DIALOG_SEKUNDEN) == .timedOut {
             ctx.invalidate()
             ok = false
@@ -284,6 +304,12 @@ final class Freigaben {
         } else {
             (ok, grundAblehnung) = antwort.lesen()
         }
+        if NOTFALL.aktiv { ok = false; grundAblehnung = "Notfall-Sperre" }
+        abschliessen(app, ok: ok, grund: grundAblehnung, minuten: minuten, dienst: dienst)
+    }
+
+    private func abschliessen(_ app: Anwendung, ok angefragt: Bool, grund grundAblehnung: String, minuten: Double, dienst: String) {
+        let ok = angefragt && !NOTFALL.aktiv   // Notfall zwischen Antwort und Abschluss: nicht mehr freigeben
         let jetzt = Date()
         lock.lock()
         if ok {
@@ -295,6 +321,7 @@ final class Freigaben {
         lock.unlock()
         log(ok ? "[\(app.name)] Freigabe für \(Int(minuten)) min (PID \(app.pid))"
                : "[\(app.name)] abgelehnt (PID \(app.pid)), \(grundAblehnung), \(Int(SPERRE_SEKUNDEN)) s gesperrt")
+        HINWEISE.senden(ok ? "Freigabe erteilt" : "Freigabe abgelehnt", ok ? "\(app.name) · \(Int(minuten)) min" : app.name)
         liste.forEach { $0(ok) }
         DispatchQueue.main.async { self.geaendert?() }
     }
@@ -638,6 +665,7 @@ final class ZugriffsTokenSpeicher {
     private let sperre = NSLock()
     func holen(_ name: String) -> String? { sperre.lock(); defer { sperre.unlock() }; return token[name] }
     func setzen(_ name: String, _ wert: String?) { sperre.lock(); defer { sperre.unlock() }; token[name] = wert }
+    func leeren() { sperre.lock(); defer { sperre.unlock() }; token = [:] }
 }
 let TOKENSPEICHER = ZugriffsTokenSpeicher()
 
@@ -721,6 +749,8 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
     if h("origin") != nil || h("sec-fetch-mode") != nil || !["127.0.0.1", "localhost"].contains(host) {
         return json(403, ["fehler": "nur lokale Skripte"])
     }
+    // Ein Fragment (#) kommt in echten Anfragen nicht vor. Es würde den Pfad für Proxy und Dienst verschieden lesbar machen.
+    if ziel.contains("#") { return json(400, ["fehler": "ungültige Adresse (#)"]) }
     let k: Konfig
     do { k = try Konfig.laden() } catch { return json(503, ["fehler": "Config fehlt, ungültig oder nicht root-geschützt: \(CONFIG_PFAD)"]) }
 
@@ -739,12 +769,40 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         log("\(methode) \(name) -> 403 (Anwendung nicht erkennbar, Port \(peerPort))")
         return json(403, ["fehler": "Anwendung nicht erkennbar"])
     }
+    if NOTFALL.aktiv {
+        log("[\(app.name)] \(methode) \(name)/\(rest.prefix(80)) -> 403 (Notfall-Sperre)")
+        return json(403, ["fehler": "Notfall-Sperre aktiv. Im Menü von Token-Proxy aufheben."])
+    }
+    // Regeln zuerst: Was verboten ist, löst weder Touch ID noch einen Zugriff auf den Passwortmanager aus.
+    if name != "_status", let d = k.dienste[name] {
+        var verbot: String?
+        if case .verboten(let grund) = regelPruefen(d.regeln, anwendung: app.name, methode: methode, pfad: rest) { verbot = grund }
+        if verbot == nil, d.regeln.aktiv {
+            // Zweite Prüfung auf dem Pfad, der wirklich gesendet wird. Wo Proxy und URL-Bau den Pfad verschieden lesen, gewinnt die Sperre.
+            guard let u = URL(string: "\(d.basis)/\(rest)") else { return json(400, ["fehler": "ungültiger Pfad"]) }
+            let basisPfad = URL(string: d.basis)?.path ?? ""
+            var gebaut = u.path
+            if !basisPfad.isEmpty, gebaut.hasPrefix(basisPfad) { gebaut = String(gebaut.dropFirst(basisPfad.count)) }
+            if case .verboten(let grund) = regelPruefen(d.regeln, anwendung: app.name, methode: methode, pfad: gebaut) { verbot = "\(grund) (nach URL-Aufbau)" }
+        }
+        if let grund = verbot {
+            log("[\(app.name)] \(methode) \(name)/\(rest.prefix(80)) -> 403 (Regel: \(grund))")
+            HINWEISE.senden("Regel hat blockiert", "\(app.name): \(methode) \(name)", schluessel: "regel:\(app.schluessel):\(name):\(grund)", pause: 60)
+            return json(403, ["fehler": "Regel: \(grund)"])
+        }
+    }
     switch FREIGABEN.pruefen(app, dienst: name, k) {
     case .ok: break
     case .abgelehnt:
         return json(403, ["fehler": "Touch ID abgelehnt: \(app.name)"])
     case .gesperrt:
         return json(403, ["fehler": "\(app.name) gesperrt nach Ablehnung, \(Int(SPERRE_SEKUNDEN)) s warten"])
+    }
+    if NOTFALL.aktiv { return json(403, ["fehler": "Notfall-Sperre aktiv. Im Menü von Token-Proxy aufheben."]) }
+    let anzahl = ZAEHLER.zaehlen(app.schluessel)
+    if k.warnungAktiv, anzahl > k.warnungAnfragen, ZAEHLER.darfWarnen(app.schluessel) {
+        log("[\(app.name)] Warnung: \(anzahl) Anfragen in 60 s")
+        HINWEISE.senden("Viele Anfragen", "\(app.name): \(anzahl) Anfragen in 60 s", schluessel: "rate:\(app.schluessel)", pause: 300)
     }
     if name == "_status" { return json(200, ["dienste": k.dienste.keys.sorted(), "anwendung": app.name, "version": VERSION_INSTALLIERT, "update": UPDATE.neueVersion ?? ""]) }
 
@@ -774,6 +832,7 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         return json(503, ["fehler": "\(name) nicht eingerichtet, Verweis fehlt in \(CONFIG_PFAD): \(fehlt)"])
     } catch ProxyFehler.freigabeFehlt(let grund) {
         log("\(name): Passwortmanager nicht verfügbar (\(grund))")
+        HINWEISE.senden("Passwortmanager nicht verfügbar", "\(app.name): \(name)", schluessel: "pm", pause: 60)
         return json(503, ["fehler": "Passwortmanager nicht verfügbar: Bitwarden gesperrt oder 1Password-Freigabe fehlt"])
     } catch {
         log("\(name) Anmeldung fehlgeschlagen: \(error)")
@@ -794,7 +853,14 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
     }
     var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 120)
     req.httpMethod = methode
-    for (kk, v) in kopf where !STRIP_REQ.contains(kk.lowercased()) { req.addValue(v, forHTTPHeaderField: kk) }
+    // Bei aktiven Regeln fallen alle Header weg, die eine Methode überschreiben könnten (auch mit Unterstrich statt Bindestrich).
+    func methodenHeader(_ n: String) -> Bool {
+        let l = n.lowercased().replacingOccurrences(of: "_", with: "-")
+        return METHODEN_OVERRIDE.contains(l) || l.contains("method")
+    }
+    for (kk, v) in kopf where !STRIP_REQ.contains(kk.lowercased()) && !(dienst.regeln.aktiv && methodenHeader(kk)) {
+        req.addValue(v, forHTTPHeaderField: kk)
+    }
     for (kk, v) in auth { req.setValue(v, forHTTPHeaderField: kk) }
     if !body.isEmpty { req.httpBody = body }
     func geheimliste() -> [String] {
@@ -823,6 +889,7 @@ func anfrage(methode: String, ziel: String, kopf: [(String, String)], body: Data
         return json(503, ["fehler": "\(name): Refresh-Token ungültig oder widerrufen. Neu anmelden, Token in Bitwarden ersetzen."])
     } catch ProxyFehler.freigabeFehlt(let grund) {
         log("\(name): Passwortmanager nicht verfügbar (\(grund))")
+        HINWEISE.senden("Passwortmanager nicht verfügbar", "\(app.name): \(name)", schluessel: "pm", pause: 60)
         return json(503, ["fehler": "Passwortmanager nicht verfügbar: Bitwarden gesperrt oder 1Password-Freigabe fehlt"])
     } catch {
         log("[\(app.name)] \(methode) \(name)/\(rest.prefix(80)) -> Fehler \((error as NSError).code)")
@@ -1371,6 +1438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         nativesMenu = menu
+        HINWEISE.bereit()
+        notfallTasteRegistrieren()
         menuPanel = MenuPanelSteuerung(app: self)
         starten()
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { UPDATE.pruefen() }
@@ -1434,6 +1503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alle.isEnabled = !liste.isEmpty
         menu.addItem(alle)
         if bitwardenSichtbar() { menu.addItem(knopf("Bitwarden sperren", #selector(tresorSperren))) }
+        menu.addItem(NOTFALL.aktiv ? knopf("Notfall-Sperre aufheben", #selector(notfallAufheben)) : knopf("Notfall: alles sperren", #selector(notfall)))
         menu.addItem(knopf("Einstellungen …", #selector(einstellungenOeffnen), ","))
         menu.addItem(knopf("Log öffnen", #selector(logOeffnen)))
         menu.addItem(.separator())
@@ -1455,6 +1525,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func alleWiderrufen() { FREIGABEN.alleWiderrufen() }
+
+    @objc func notfallAufheben() { NOTFALL.aufheben() }
+
+    @objc func notfall() {
+        DispatchQueue.global().async { notfallAusfuehren(grund: "Menü") }
+    }
 
     @objc func tresorSperren() {
         BWSITZUNG.setzen(nil)
@@ -1534,6 +1610,9 @@ if argumente.count == 3, argumente[1] == "--iconset" {
 }
 if argumente.count == 2, argumente[1] == "--update" {
     exit(SELBSTUPDATE.terminalUpdate())
+}
+if argumente.count == 2, argumente[1] == "--regeln-test" {
+    exit(regelnSelbsttest())
 }
 if argumente.count == 2, argumente[1] == "--einstellungen-test" {
     exit(einstellungenSelbsttest())

@@ -70,6 +70,7 @@ Der Aufruf enthält keinen Schlüssel. Der Proxy setzt ihn erst auf dem Weg zur 
 | Bedrohung | Wirkung |
 |---|---|
 | KI durchsucht Dateien, Umgebung, Prompt | Dort liegt kein Schlüssel. Die Config enthält nur Verweise wie `op://Tresor/Eintrag/Feld`. |
+| KI nutzt eine Freigabe für eine gefährliche Aktion (zum Beispiel `main` überschreiben) | Dienst-Regeln sperren Methoden und Pfade, auch je Anwendung. Mehr unter „Dienst-Regeln“. |
 | KI ruft den Proxy ohne Erlaubnis auf | Touch ID erscheint. Ohne Bestätigung gibt es keine Antwort und 60 s Sperre. |
 | KI ändert die Config und biegt einen Dienst auf einen fremden Host um | Die Config gehört root. Schreiben ist ohne Administrator-Passwort unmöglich. |
 | KI tauscht Programm oder LaunchAgent aus | Beides liegt unter `/Library/` und gehört root. |
@@ -221,6 +222,47 @@ Claude Code · projekte/webshop für 10 min freizugeben (curl, github)
 
 <img src="docs/bilder/trenner.png" alt="" width="100%">
 
+## Dienst-Regeln
+
+Die Freigabe sagt, wer fragen darf. Die Regeln sagen, was er damit tun darf.
+Sie stehen je Dienst im Reiter Dienste unter „Berechtigungen“.
+
+- Standard: Alles erlaubt, Nur lesen (GET, HEAD, OPTIONS) oder Gesperrt.
+- Ausnahmen je Anwendung nach Namensanfang. `Claude Code` gilt für jede Claude-Session, egal aus welchem Ordner sie startet.
+- Gesperrte Pfade mit Methode, zum Beispiel `PATCH repos/*/*/git/refs/heads/main`. `*` steht für einen Pfadteil, `**` für beliebig viele.
+- Die Prüfung läuft vor dem Touch-ID-Dialog. Verbotenes löst keinen Dialog aus und berührt den Passwortmanager nicht. Die Antwort ist 403 mit Grund.
+- Im Zweifel gesperrt: unbekannter Modus, unlesbare Regel, `..`, kodierte Schrägstriche und doppelte Kodierung.
+- Prozent-Kodierung wird aufgelöst, Groß- und Kleinschreibung zählt nicht. `%6Dain` ist `main`.
+- Bei aktiven Regeln entfernt der Proxy `X-HTTP-Method-Override`, sonst ließe sich eine Methode beim Dienst umbiegen.
+- Verboten sind außerdem `#` (Fragment) und `;` (Pfadparameter), weil ein Dienst sie anders liest als der Proxy.
+- Eine zweite Prüfung läuft auf dem Pfad, der wirklich gesendet wird, ebenfalls vor Touch ID. Wo beide Lesarten abweichen, gewinnt die Sperre.
+- Geprüft mit `Token-Proxy --regeln-test` (53 Prüfungen).
+
+Sicher einstellen: **Standard auf „Nur lesen“, Ausnahmen lockern.** Eine Anwendung, die der Proxy nicht kennt, bekommt dann nie mehr als den Standard.
+
+Grenzen:
+- Die Regeln sehen Methode und Pfad, nicht den Inhalt. Bei GraphQL (`POST graphql`) lässt sich eine Abfrage nicht von einer Änderung trennen. Dort `POST graphql` sperren oder ein Token mit minimalen Rechten nehmen.
+- Anwendungen erkennt der Proxy am Namen. Eine KI mit Shell kann ein Programm unter anderem Namen starten und so aus der Claude-Kette treten. Dann gilt der Standard-Modus, nicht die Ausnahme. Der Touch-ID-Dialog zeigt deshalb Name und Pfad des Programms. Eine Bindung an die Code-Signatur steht im Backlog.
+- Manche Dienste (Rails, Laravel) lesen `_method=PATCH` im Body eines `POST`. Für sensible Pfade deshalb die Methode `*` sperren, zum Beispiel `* repos/*/*/git/refs/heads/main`.
+
+## Notfall, Hinweise und Verbindungstest
+
+- **Notfall:** Menü „Notfall: alles sperren“ oder Tastenkürzel ⌃⌥⌘X. Alle Freigaben werden widerrufen, gemerkte Google-Tokens verworfen, Bitwarden gesperrt, die 1Password-CLI abgemeldet. Danach lehnt der Proxy 10 Minuten lang alles ab, auch ohne Touch ID, bis du im Menü „Notfall-Sperre aufheben“ wählst. Ein Touch-ID-Dialog, der beim Notfall offen war, zählt danach als abgelehnt.
+- **Tastatur im Panel:** Leertaste, Return und Enter lösen dort nie etwas aus. „Alle Freigaben widerrufen“, „Notfall“ und „Beenden“ gehen nur per Mausklick. Die 1Password-App selbst bleibt entsperrt, sie lässt sich nicht per CLI sperren.
+- **Benachrichtigungen:** bei Freigabe, Ablehnung, blockierter Regel und Passwortmanager-Fehlern. Nur Anwendung und Dienst, nie Werte. Abschaltbar.
+- **Warnung bei vielen Anfragen:** ab einer einstellbaren Zahl pro Minute und Anwendung, höchstens einmal in 5 Minuten. Abschaltbar.
+- **Verbindung testen:** Knopf im Dienst. Ein GET an Basis und Testpfad mit der echten Anmeldung. Das Ergebnis zeigt nur Status und Dauer, nie den Inhalt.
+
+## Gehärtet bauen (optional)
+
+```
+zsh quelle/build.sh --gehaertet
+```
+
+Das aktiviert die Hardened Runtime von macOS. Prozesse desselben Benutzers können sich dann nicht mehr per Debugger an den Proxy hängen und keinen Code einschleusen. Der Proxy hält Schlüssel kurz im Speicher, dieser Weg wird enger. Noch nicht Standard: Speichern der Config, Update und Touch ID müssen erst auf deinem Rechner getestet sein. Plan und Backlog: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+<img src="docs/bilder/trenner.png" alt="" width="100%">
+
 ## Installation
 
 Voraussetzung: macOS 14 oder neuer, Xcode Command Line Tools, 1Password-CLI (`op`) oder Bitwarden-CLI (`bw`).
@@ -287,7 +329,7 @@ Der Proxy hält Schlüssel aus dem Kontext der KI heraus. Er macht eine KI nicht
 
 | Grenze | Folge | Gegenmittel |
 |---|---|---|
-| Eine Freigabe gilt für die Anwendung und alle Dienste, nicht für einen einzelnen. Der Dialog nennt nur den ersten. | Innerhalb der 10 Minuten kann die Anwendung jeden konfigurierten Dienst aufrufen. | Freigabedauer klein halten. Nicht gemeinsam genutzte Dienste in getrennten Sessions nutzen. |
+| Eine Freigabe gilt für die Anwendung und alle Dienste, nicht für einen einzelnen. Der Dialog nennt nur den ersten. | Innerhalb der 10 Minuten kann die Anwendung jeden konfigurierten Dienst aufrufen, im Rahmen der Dienst-Regeln. | Dienst-Regeln einrichten. Freigabedauer klein halten. |
 | Die KI sieht den Schlüssel nicht, kann ihn aber nutzen. | Mit freigegebener Session kann sie die API mit den Rechten des Schlüssels aufrufen. | Schlüssel mit minimalen Rechten anlegen (nur lesen, nur ein Projekt). |
 | Der Proxy ersetzt den Schutz des Passwortmanagers nicht. | Ein Agent, der `op` oder `bw` selbst aufruft, umgeht den Proxy. 1Password und Bitwarden fragen dann nach eigener Anmeldung. | Regeln im Agenten (siehe oben). Biometrie im Passwortmanager aktiv lassen. |
 | Das Schwärzen erkennt nur den exakten Wert (mindestens 6 Bytes). | Base64, URL-kodiert oder geteilt zurückgespiegelte Schlüssel bleiben sichtbar. | Dienste meiden, die Schlüssel zurückgeben. |

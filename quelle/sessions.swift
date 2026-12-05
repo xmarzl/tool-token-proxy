@@ -307,7 +307,7 @@ struct SessionsAnsicht: View {
                             VStack(alignment: .trailing, spacing: 8) {
                                 Text("noch \(f.restMinuten) min").font(.system(size: 12, design: .monospaced)).foregroundStyle(Farbe.text2)
                                 Button { m.widerrufen(f.id); m.aktualisieren() } label: { Image(systemName: "xmark.shield.fill") }
-                                    .buttonStyle(SchildKnopf()).help("Freigabe widerrufen")
+                                    .buttonStyle(SchildKnopf()).focusable(false).focusEffectDisabled().help("Freigabe widerrufen")
                             }
                         }
                         Fortschritt(anteil: f.anteil)

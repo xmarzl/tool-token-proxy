@@ -31,6 +31,6 @@ sed -i '' \
   -e 's/^    private var allgemein: /    var allgemein: /' "$E"
 
 clang -c -O2 -o "$W/peer.o" "$Q/peer.c"
-swiftc -O -swift-version 5 -suppress-warnings -import-objc-header "$Q/peer.h" "$W/main.swift" "$E" "$Q/design.swift" "$Q/menuepanel.swift" "$Q/sessions.swift" "$W/peer.o" \
+swiftc -O -swift-version 5 -suppress-warnings -import-objc-header "$Q/peer.h" "$W/main.swift" "$E" "$Q/design.swift" "$Q/menuepanel.swift" "$Q/sessions.swift" "$Q/regeln.swift" "$Q/hinweise.swift" "$W/peer.o" \
   -o "$W/renderer" -framework AppKit -framework LocalAuthentication
 "$W/renderer" "$O" "$(tr -d '[:space:]' < "$R/VERSION")"

@@ -231,6 +231,12 @@ let DEMO_LOG: [String] = [
                [("gsc_client_id", "bw://google-search-console/username"), ("gsc_client_secret", "bw://google-search-console/password"), ("gsc_refresh_token", "bw://google-search-console/notes")]),
     ]
     m.auswahl = m.dienste.first { $0.name == "github" }?.id
+    if let i = m.dienste.firstIndex(where: { $0.name == "github" }) {
+        m.dienste[i].testpfad = "user"
+        m.dienste[i].anwendungen = [AnwendungsRegel(name: "Claude Code", modus: "lesen"), AnwendungsRegel(name: "python3 export.py", modus: "gesperrt")]
+        m.dienste[i].gesperrt = "PATCH repos/*/*/git/refs/heads/main\nDELETE repos/**"
+        m.tests[m.dienste[i].id] = TestErgebnis(ok: true, meldung: "Verbindung ok, Anmeldung akzeptiert (HTTP 200)", ms: 184)
+    }
     m.port = "8700"
     m.freigabeMinuten = "10"
     m.freigabeGleitend = false
@@ -287,12 +293,12 @@ NSApp.setActivationPolicy(.prohibited)
 MainActor.assumeIsolated {
     let fenster = CGSize(width: 920, height: 720)
     let gesamt = CGSize(width: fenster.width + 56, height: fenster.height + 56)
-    @MainActor func settings(_ reiter: Int, gesperrt: Bool) -> some View {
+    @MainActor func settings(_ reiter: Int, gesperrt: Bool, hoehe: CGFloat = 720) -> some View {
         Rahmen(dunkel: true, inhalt: EinstellungsAnsicht(m: demoModell(reiter: reiter, gesperrt: gesperrt))
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 30) }
-            .frame(width: fenster.width, height: fenster.height))
+            .frame(width: fenster.width, height: hoehe))
     }
-    png(settings(0, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-dienste.png")
+    png(settings(0, gesperrt: false, hoehe: 1060), groesse: CGSize(width: gesamt.width, height: 1060 + 56), dunkel: true, datei: "\(AUS)/einstellungen-dienste.png")
     png(settings(1, gesperrt: false), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-allgemein.png")
     png(settings(0, gesperrt: true), groesse: gesamt, dunkel: true, datei: "\(AUS)/einstellungen-gesperrt.png")
     png(HeroBild(), groesse: CGSize(width: 1280, height: 470), dunkel: true, datei: "\(AUS)/hero.png")

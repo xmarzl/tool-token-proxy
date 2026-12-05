@@ -27,6 +27,7 @@ struct MenuDaten: Equatable {
     var updateTitel: String? = nil
     var updateLaeuft: Bool = false
     var bitwardenAktiv: Bool = false
+    var notfallAktiv: Bool = false
 }
 
 struct MenuAktionen {
@@ -35,6 +36,8 @@ struct MenuAktionen {
     var bitwardenSperren: () -> Void = {}
     var einstellungen: () -> Void = {}
     var logOeffnen: () -> Void = {}
+    var notfall: () -> Void = {}
+    var notfallAufheben: () -> Void = {}
     var sessions: () -> Void = {}
     var update: () -> Void = {}
     var suchen: () -> Void = {}
@@ -84,6 +87,8 @@ struct PanelZeile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)           // kein Tastaturfokus: Leertaste und Return lösen im Panel nie etwas aus
+        .focusEffectDisabled()
         .onHover { ueber.an = $0 }
         .opacity(aktiv ? 1 : 0.35)
     }
@@ -114,7 +119,7 @@ struct FreigabeKarte: View {
                     .lineLimit(1).fixedSize()
                 Spacer(minLength: 4)
                 Button(action: widerrufen) { Image(systemName: "xmark.shield.fill") }
-                    .buttonStyle(SchildKnopf()).help("Freigabe widerrufen")
+                    .buttonStyle(SchildKnopf()).focusable(false).focusEffectDisabled().help("Freigabe widerrufen")
             }
             Fortschritt(anteil: f.anteil)
         }
@@ -159,6 +164,11 @@ struct MenuPanelAnsicht: View {
                     PanelZeile(symbol: "arrow.down.circle.fill", titel: t) { m.tun(m.aktionen.update) }
                 }
                 PanelZeile(symbol: "arrow.clockwise", titel: "Nach Updates suchen …") { m.tun(m.aktionen.suchen) }
+                if m.daten.notfallAktiv {
+                    PanelZeile(symbol: "lock.open.fill", titel: "Notfall-Sperre aufheben") { m.tun(m.aktionen.notfallAufheben) }
+                } else {
+                    PanelZeile(symbol: "exclamationmark.octagon.fill", titel: "Notfall: alles sperren", taste: "⌃⌥⌘X", gefahr: true) { m.tun(m.aktionen.notfall) }
+                }
                 PanelZeile(symbol: "power", titel: "Token-Proxy beenden", taste: "⌘Q", gefahr: true) { m.tun(m.aktionen.beenden) }
                     .keyboardShortcut("q")
             }
@@ -255,6 +265,8 @@ final class MenuPanelSteuerung: NSObject {
             bitwardenSperren: { app.tresorSperren() },
             einstellungen: { app.einstellungenOeffnen() },
             logOeffnen: { app.logOeffnen() },
+            notfall: { app.notfall() },
+            notfallAufheben: { app.notfallAufheben() },
             sessions: { app.sessionsOeffnen() },
             update: { app.updateSeite() },
             suchen: { app.updateSuchen() },
@@ -296,6 +308,7 @@ final class MenuPanelSteuerung: NSObject {
         d.aktuell = UPDATE.zuletzt != nil && UPDATE.neueVersion == nil
         d.updateLaeuft = SELBSTUPDATE.istLaufend
         d.bitwardenAktiv = bitwardenSichtbar()
+        d.notfallAktiv = NOTFALL.aktiv
         if let neu = UPDATE.neueVersion {
             d.updateTitel = SelbstUpdate.moeglich ? "Update \(neu) installieren …" : "Update \(neu) verfügbar (installiert \(VERSION_INSTALLIERT)) …"
         }
@@ -322,6 +335,7 @@ final class MenuPanelSteuerung: NSObject {
         platzieren(p, button: button, fensterBS: fensterBS)
         p.orderFrontRegardless()
         p.makeKey()
+        p.makeFirstResponder(nil)
         DispatchQueue.main.async { p.invalidateShadow() }
         log("Menü geöffnet (Panel)")
 
@@ -332,6 +346,8 @@ final class MenuPanelSteuerung: NSObject {
             guard let self, let p = self.fenster else { return e }
             if e.type == .keyDown {
                 if e.keyCode == 53 { self.schliessen(); return nil }  // Esc
+                // Leertaste, Return und Enter lösen im Panel nie einen Eintrag aus (Alle Freigaben widerrufen, Notfall, Beenden). Nur Mausklick.
+                if e.keyCode == 49 || e.keyCode == 36 || e.keyCode == 76 { return nil }
                 return e
             }
             if e.window === p { return e }

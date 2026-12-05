@@ -29,6 +29,12 @@ struct SchluesselZeile: Identifiable, Equatable {
     var verweis: String
 }
 
+struct AnwendungsRegel: Identifiable, Equatable {
+    let id = UUID()
+    var name: String
+    var modus: String   // alles, lesen, gesperrt
+}
+
 struct DienstZeile: Identifiable, Equatable {
     let id = UUID()
     var name: String
@@ -36,6 +42,22 @@ struct DienstZeile: Identifiable, Equatable {
     var artTyp: String
     var artWert: String
     var schluessel: [SchluesselZeile]
+    var modus = "alles"                    // Standard-Modus aller Anwendungen
+    var anwendungen: [AnwendungsRegel] = []
+    var gesperrt = ""                      // eine Regel je Zeile: METHODE pfadmuster
+    var testpfad = ""
+
+    /// Regeln aus den Zeilen der Oberfläche.
+    func regeln() -> Regeln {
+        var r = Regeln()
+        r.standard = Modus(rawValue: modus) ?? .gesperrt
+        for a in anwendungen {
+            let n = a.name.trimmingCharacters(in: .whitespaces)
+            if !n.isEmpty { r.anwendungen[n] = Modus(rawValue: a.modus) ?? .gesperrt }
+        }
+        r.gesperrt = gesperrt.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return r
+    }
 
     var art: String { artTyp.hasSuffix(":") ? artTyp + artWert : artTyp }
 
@@ -124,6 +146,12 @@ final class EinstellungsModell: ObservableObject {
     @Published var sperrFehler = ""
     @Published var reiter = 0
     @Published var version = VERSION_INSTALLIERT
+    @Published var benachrichtigungen = true
+    @Published var warnungAktiv = true
+    @Published var warnungAnfragen = "60"
+    @Published var notfallTaste = true
+    @Published var tests: [UUID: TestErgebnis] = [:]
+    @Published var testLaeuft: Set<UUID> = []
     @Published var bwAktiv = false
     @Published var opAktiv = false
     private var bwStandard = false, opStandard = false          // was ohne Schalter gelten würde
@@ -138,7 +166,8 @@ final class EinstellungsModell: ObservableObject {
     var geaendert: Bool { dienste != stand || allgemeinGeaendert }
     private var allgemeinStand: [String] = []
     private var allgemein: [String] {
-        [port, freigabeMinuten, "\(freigabeGleitend)", "\(updatePruefung)", opPfad, bwPfad, sitzungMinuten, "\(bwAktiv)", "\(opAktiv)"]
+        [port, freigabeMinuten, "\(freigabeGleitend)", "\(updatePruefung)", opPfad, bwPfad, sitzungMinuten, "\(bwAktiv)", "\(opAktiv)",
+         "\(benachrichtigungen)", "\(warnungAktiv)", warnungAnfragen, "\(notfallTaste)"]
     }
     private var allgemeinGeaendert: Bool { allgemein != allgemeinStand }
 
@@ -157,9 +186,14 @@ final class EinstellungsModell: ObservableObject {
             let sk = v["schluessel"] as? [String] ?? []
             geladeneSchluessel.formUnion(sk)
             let typ = ARTEN.first { $0.hasSuffix(":") ? a.hasPrefix($0) : a == $0 } ?? "bearer"
+            let rg = Regeln.aus(v["regeln"])
             liste.append(DienstZeile(name: n, basis: v["basis"] as? String ?? "https://", artTyp: typ,
                                      artWert: typ.hasSuffix(":") ? String(a.dropFirst(typ.count)) : "",
-                                     schluessel: sk.map { SchluesselZeile(name: $0, verweis: refs[$0] ?? "") }))
+                                     schluessel: sk.map { SchluesselZeile(name: $0, verweis: refs[$0] ?? "") },
+                                     modus: rg.standard.rawValue,
+                                     anwendungen: rg.anwendungen.sorted { $0.key < $1.key }.map { AnwendungsRegel(name: $0.key, modus: $0.value.rawValue) },
+                                     gesperrt: rg.gesperrt.joined(separator: "\n"),
+                                     testpfad: v["testpfad"] as? String ?? ""))
         }
         dienste = liste.sorted { $0.name < $1.name }
         stand = dienste
@@ -170,6 +204,10 @@ final class EinstellungsModell: ObservableObject {
         updatePruefung = j["update_pruefung"] as? Bool ?? true
         opPfad = j["op"] as? String ?? "/opt/homebrew/bin/op"
         bwPfad = j["bw"] as? String ?? "/opt/homebrew/bin/bw"
+        benachrichtigungen = j["benachrichtigungen"] as? Bool ?? true
+        warnungAktiv = j["warnung_aktiv"] as? Bool ?? true
+        warnungAnfragen = "\(j["warnung_anfragen"] as? Int ?? 60)"
+        notfallTaste = j["notfall_taste"] as? Bool ?? true
         bwStandard = anbieterAktiv(nil, refs: refs, praefix: "bw://", programm: bwPfad)
         opStandard = anbieterAktiv(nil, refs: refs, praefix: "op://", programm: opPfad)
         bwSchalter = j["bitwarden_aktiv"] is Bool
@@ -195,6 +233,14 @@ final class EinstellungsModell: ObservableObject {
             if !namen.insert(n).inserted { return "Dienstname doppelt: \(n)" }
             if !d.basis.hasPrefix("https://") || URL(string: d.basis)?.host == nil { return "\(n): Basis muss mit https:// beginnen" }
             if d.artTyp.hasSuffix(":") && d.artWert.trimmingCharacters(in: .whitespaces).isEmpty { return "\(n): Name für \(d.artTyp) fehlt" }
+            if d.anwendungen.contains(where: { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }) { return "\(n): Anwendungsname in den Berechtigungen fehlt" }
+            var gesehen = Set<String>()
+            for a in d.anwendungen where !gesehen.insert(a.name.trimmingCharacters(in: .whitespaces).lowercased()).inserted {
+                return "\(n): Anwendung doppelt in den Berechtigungen: \(a.name)"
+            }
+            for z in d.gesperrt.split(separator: "\n") where !z.trimmingCharacters(in: .whitespaces).isEmpty {
+                if regelEintrag(String(z)) == nil { return "\(n): Regel unlesbar „\(z)“, Form METHODE pfad" }
+            }
             for s in d.schluessel {
                 if s.name.isEmpty || s.name.contains(" ") { return "\(n): Schlüsselname ungültig" }
                 if !(s.verweis.hasPrefix("op://") || s.verweis.hasPrefix("bw://")) { return "\(n): Verweis muss mit op:// oder bw:// beginnen" }
@@ -203,6 +249,7 @@ final class EinstellungsModell: ObservableObject {
             }
         }
         guard let p = Int(port), (1...65535).contains(p) else { return "Port ungültig" }
+        guard let w = Int(warnungAnfragen), w > 0 else { return "Anfragen pro Minute ungültig" }
         guard let f = Double(freigabeMinuten.replacingOccurrences(of: ",", with: ".")), f > 0 else { return "Freigabe-Minuten ungültig" }
         guard let s = Double(sitzungMinuten.replacingOccurrences(of: ",", with: ".")), s > 0 else { return "Bitwarden-Sitzung ungültig" }
         return nil
@@ -215,7 +262,12 @@ final class EinstellungsModell: ObservableObject {
         for d in dienste {
             let n = d.name.trimmingCharacters(in: .whitespaces)
             let b = d.basis.hasSuffix("/") ? String(d.basis.dropLast()) : d.basis
-            dj[n] = ["basis": b, "art": d.art, "schluessel": d.schluessel.map(\.name)]
+            var eintrag: [String: Any] = ["basis": b, "art": d.art, "schluessel": d.schluessel.map(\.name)]
+            let rg = d.regeln()
+            if rg.aktiv { eintrag["regeln"] = rg.json() }
+            let tp = d.testpfad.trimmingCharacters(in: .whitespaces)
+            if !tp.isEmpty { eintrag["testpfad"] = tp }
+            dj[n] = eintrag
             for s in d.schluessel { refs[s.name] = s.verweis }
         }
         j["dienste"] = dj
@@ -226,6 +278,10 @@ final class EinstellungsModell: ObservableObject {
         j["update_pruefung"] = updatePruefung
         j["op"] = opPfad
         j["bw"] = bwPfad
+        j["benachrichtigungen"] = benachrichtigungen
+        j["warnung_aktiv"] = warnungAktiv
+        j["warnung_anfragen"] = Int(warnungAnfragen) ?? 60
+        j["notfall_taste"] = notfallTaste
         // Den Schalter nur festschreiben, wenn er schon stand oder bewusst umgelegt wurde.
         if bwSchalter || bwAktiv != bwStandard { j["bitwarden_aktiv"] = bwAktiv }
         if opSchalter || opAktiv != opStandard { j["onepassword_aktiv"] = opAktiv }
@@ -242,6 +298,26 @@ final class EinstellungsModell: ObservableObject {
         log("Einstellungen gespeichert über GUI")
         laden()
         meldung = Int(port) != altPort ? "Gespeichert. Der Port gilt nach Neustart." : "Gespeichert."
+    }
+
+    /// Testet den gewählten Dienst mit dem, was gerade im Fenster steht (Verweise ungespeichert möglich). Ergebnis nur Status und Dauer.
+    func testen(_ d: DienstZeile) {
+        guard !testLaeuft.contains(d.id) else { return }
+        testLaeuft.insert(d.id)
+        tests[d.id] = nil
+        var refs: [String: String] = [:]
+        for s in d.schluessel { refs[s.name] = s.verweis }
+        let basis = d.basis.hasSuffix("/") ? String(d.basis.dropLast()) : d.basis
+        let dienst = Dienst(basis: basis, art: d.art, schluessel: d.schluessel.map(\.name), testpfad: d.testpfad)
+        let id = d.id, name = d.name
+        DispatchQueue.global().async {
+            let k = (try? Konfig.laden()) ?? Konfig()
+            let e = verbindungTesten(name: name, dienst: dienst, refs: refs, konfig: k)
+            DispatchQueue.main.async {
+                self.tests[id] = e
+                self.testLaeuft.remove(id)
+            }
+        }
     }
 
     func dienstNeu() {
@@ -366,9 +442,38 @@ func routenZeilen(_ d: DienstZeile, port: String) -> (lokal: String, ziel: Strin
     return ("http://127.0.0.1:\(port)/\(name)/<pfad>", "\(basis)/<pfad>", einsatz)
 }
 
+struct ModusAuswahl: View {
+    @Binding var wert: String
+
+    static func farbe(_ m: String) -> Color { m == "alles" ? Farbe.gruen : (m == "lesen" ? Farbe.cyan : Farbe.rot) }
+    static func titel(_ m: String) -> String { m == "alles" ? "Alles erlaubt" : (m == "lesen" ? "Nur lesen" : "Gesperrt") }
+
+    var body: some View {
+        Menu {
+            ForEach(["alles", "lesen", "gesperrt"], id: \.self) { m in
+                Button(Self.titel(m)) { wert = m }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(Self.farbe(wert)).frame(width: 7, height: 7).shadow(color: Self.farbe(wert), radius: 3)
+                Text(Self.titel(wert)).font(.system(size: 12)).foregroundStyle(Farbe.text)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Farbe.text2)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Farbe.grund.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.linie, lineWidth: 1))
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+    }
+}
+
 struct DienstAnsicht: View {
     @Binding var d: DienstZeile
     let port: String
+    var test: TestErgebnis? = nil
+    var testet = false
+    var testen: () -> Void = {}
+    var bekannte: [String] = []
 
     var body: some View {
         ScrollView {
@@ -410,6 +515,59 @@ struct DienstAnsicht: View {
                             Spacer(minLength: 0)
                         }
                     }
+                }
+                Karte(titel: "Verbindung testen", symbol: "bolt.horizontal.circle.fill", akzent: Farbe.gruen) {
+                    Eingabe(titel: "Testpfad", text: $d.testpfad, prompt: "z. B. user", mono: true)
+                    HStack(spacing: 12) {
+                        Color.clear.frame(width: 128, height: 1)
+                        Button { testen() } label: { Label(testet ? "Teste …" : "Verbindung testen", systemImage: "bolt.fill") }
+                            .buttonStyle(KnopfStil(art: .primaer)).disabled(testet)
+                        if let t = test { Chip(text: "\(t.meldung) · \(t.ms) ms", farbe: t.ok ? Farbe.gruen : Farbe.orange) }
+                        Spacer(minLength: 0)
+                    }
+                }
+                Karte(titel: "Berechtigungen", symbol: "checkmark.shield.fill", akzent: Farbe.orange) {
+                    HStack(spacing: 12) {
+                        Text("Standard").font(.system(size: 12)).foregroundStyle(Farbe.text2).frame(width: 128, alignment: .leading)
+                        ModusAuswahl(wert: $d.modus)
+                        Spacer(minLength: 0)
+                    }
+                    ForEach($d.anwendungen) { $a in
+                        HStack(spacing: 8) {
+                            Eingabe(titel: "", text: $a.name, prompt: "Anwendung, z. B. Claude Code", mono: true)
+                            ModusAuswahl(wert: $a.modus)
+                            Button { d.anwendungen.removeAll { $0.id == a.id } } label: { Image(systemName: "minus") }
+                                .buttonStyle(QuadratKnopf()).help("Ausnahme entfernen")
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button { d.anwendungen.append(AnwendungsRegel(name: "", modus: "lesen")) } label: { Label("Ausnahme für Anwendung", systemImage: "plus") }
+                            .buttonStyle(KnopfStil(klein: true))
+                        Umbruch(abstand: 5) {
+                            ForEach(bekannte.filter { b in !d.anwendungen.contains { $0.name == b } }, id: \.self) { b in
+                                Button { d.anwendungen.append(AnwendungsRegel(name: b, modus: "lesen")) } label: {
+                                    Text(b).font(.system(size: 11, design: .monospaced)).lineLimit(1).fixedSize()
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(Capsule().fill(Farbe.cyan.opacity(0.12)))
+                                        .overlay(Capsule().stroke(Farbe.cyan.opacity(0.4), lineWidth: 1))
+                                }
+                                .buttonStyle(.plain).help("Ausnahme für \(b) anlegen")
+                            }
+                        }
+                    }
+                    Text("GESPERRTE PFADE").font(.system(size: 10, weight: .semibold)).tracking(1.4).foregroundStyle(Farbe.text2).padding(.top, 4)
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $d.gesperrt)
+                            .font(MONO).scrollContentBackground(.hidden).foregroundStyle(Farbe.text)
+                            .frame(minHeight: 64, maxHeight: 110)
+                            .padding(6)
+                        if d.gesperrt.isEmpty {
+                            Text("PATCH repos/*/*/git/refs/heads/main\nDELETE repos/**").font(MONO).foregroundStyle(Farbe.text2.opacity(0.45))
+                                .padding(.horizontal, 11).padding(.vertical, 14).allowsHitTesting(false)
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Farbe.grund.opacity(0.85)))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.linie, lineWidth: 1))
                 }
                 let r = routenZeilen(d, port: port)
                 Karte(titel: "Route", symbol: "arrow.triangle.swap", akzent: Farbe.gruen) {
@@ -453,6 +611,13 @@ struct AllgemeinAnsicht: View {
                         }
                     }
                 }
+                VStack(spacing: 14) {
+                Karte(titel: "Hinweise und Schutz", symbol: "bell.badge.fill", akzent: Farbe.orange) {
+                    Toggle("Benachrichtigungen", isOn: $m.benachrichtigungen).toggleStyle(SchalterStil())
+                    Toggle("Warnung bei vielen Anfragen", isOn: $m.warnungAktiv).toggleStyle(SchalterStil())
+                    if m.warnungAktiv { Eingabe(titel: "Anfragen pro Minute", text: $m.warnungAnfragen, mono: true) }
+                    Toggle("Notfall-Taste ⌃⌥⌘X", isOn: $m.notfallTaste).toggleStyle(SchalterStil())
+                }
                 Karte(titel: m.guiPasswort.isEmpty ? "GUI-Passwort anlegen" : "GUI-Passwort ändern", symbol: "lock.fill", akzent: Farbe.gruen) {
                     Eingabe(titel: "Neues Passwort", text: $m.pw, geheim: true)
                     Eingabe(titel: "Passwort wiederholen", text: $m.pw2, geheim: true)
@@ -467,6 +632,7 @@ struct AllgemeinAnsicht: View {
                         .buttonStyle(KnopfStil(art: .primaer))
                         .disabled(m.pw.isEmpty)
                     }
+                }
                 }
             }
             .padding(18)
@@ -615,6 +781,11 @@ struct EinstellungsAnsicht: View {
         .padding(.horizontal, 18).padding(.vertical, 12)
     }
 
+    /// Anwendungen, die gerade eine Freigabe haben. Alle Claude-Sessions zählen als „Claude Code“, egal aus welchem Ordner.
+    func bekannteAnwendungen() -> [String] {
+        Array(Set(m.sessions.sessions.map { $0.name.hasPrefix("Claude Code") ? "Claude Code" : $0.name })).sorted()
+    }
+
     /// Binding über die ID: ein gelöschter Dienst lässt keinen veralteten Index zurück.
     func dienstBinding(_ id: UUID) -> Binding<DienstZeile> {
         Binding(
@@ -647,7 +818,9 @@ struct EinstellungsAnsicht: View {
             Rectangle().fill(Farbe.linie).frame(width: 1)
             Group {
                 if let id = m.auswahl, m.dienste.contains(where: { $0.id == id }) {
-                    DienstAnsicht(d: dienstBinding(id), port: m.port).id(id)
+                    DienstAnsicht(d: dienstBinding(id), port: m.port, test: m.tests[id], testet: m.testLaeuft.contains(id),
+                                  testen: { if let z = m.dienste.first(where: { $0.id == id }) { m.testen(z) } },
+                                  bekannte: bekannteAnwendungen()).id(id)
                 } else {
                     Color.clear
                 }
