@@ -186,7 +186,7 @@ struct AblaufBild: View {
 // MARK: - Beispieldaten
 
 let DEMO_SESSIONS: [FreigabeZeile] = [
-    FreigabeZeile(id: "1", name: "Claude Code · projekte/webshop", dienste: ["github", "notion"], restMinuten: 8, anteil: 0.78, pid: 41873),
+    FreigabeZeile(id: "1", name: "Claude Code · projekte/webshop", dienste: ["gitlab", "grafana", "helpscout", "nextcloud", "stundenzettel"], restMinuten: 8, anteil: 0.78, pid: 41873),
     FreigabeZeile(id: "2", name: "Claude Code · kunden/portal", dienste: ["mailgun"], restMinuten: 6, anteil: 0.58, pid: 43120),
     FreigabeZeile(id: "3", name: "python3 export.py", dienste: ["bing", "github"], restMinuten: 3, anteil: 0.28, pid: 52017),
     FreigabeZeile(id: "4", name: "node sync.js", dienste: ["notion"], restMinuten: 2, anteil: 0.18, pid: 53940),
@@ -196,11 +196,11 @@ let DEMO_SESSIONS: [FreigabeZeile] = [
 let DEMO_LOG: [String] = [
     "2026-12-04 21:58:12 [Claude Code · projekte/webshop] Touch ID angefragt (PID 41873, curl, github)",
     "2026-12-04 21:58:15 [Claude Code · projekte/webshop] Freigabe für 10 min (PID 41873)",
-    "2026-12-04 21:58:16 Passwortmanager: 1 Wert(e) in 1.2 s",
+    "2026-12-04 21:58:16 1Password: 1 Wert(e) in 1.2 s",
     "2026-12-04 21:58:17 [Claude Code · projekte/webshop] GET github/user -> 200",
-    "2026-12-04 21:58:41 Passwortmanager: 1 Wert(e) in 0.9 s",
+    "2026-12-04 21:58:41 1Password: 1 Wert(e) in 0.9 s",
     "2026-12-04 21:58:42 [Claude Code · projekte/webshop] GET github/repos/demo/shop/issues -> 200",
-    "2026-12-04 21:59:03 Passwortmanager: 1 Wert(e) in 1.0 s",
+    "2026-12-04 21:59:03 Bitwarden: 2 Wert(e) in 3.8 s",
     "2026-12-04 21:59:04 [Claude Code · projekte/webshop] GET notion/v1/pages/abc -> 404",
     "2026-12-04 21:59:30 [python3 export.py] Touch ID angefragt (PID 52017, python3, bing)",
     "2026-12-04 21:59:33 [python3 export.py] Freigabe für 10 min (PID 52017)",

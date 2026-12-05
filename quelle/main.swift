@@ -559,13 +559,23 @@ func werteHolen(_ namen: [String], _ k: Konfig) throws -> [String] {
     let fehlt = namen.filter { (k.refs[$0] ?? "").isEmpty }
     if !fehlt.isEmpty { throw ProxyFehler.nichtEingerichtet(fehlt.joined(separator: ", ")) }
     try anbieterPruefen(namen, k)
-    let start = Date()
+    func sekunden(_ von: Date) -> String { String(format: "%.1f", Date().timeIntervalSince(von)) }
     bwLock.lock()
     defer { bwLock.unlock() }
     let opNamen = namen.filter { k.refs[$0]!.hasPrefix("op://") }
-    let opWerte = opNamen.isEmpty ? [:] : try opHolen(opNamen, k)
-    let werte = try namen.map { try opWerte[$0] ?? wertHolen($0, k.refs[$0]!, k) }
-    log("Passwortmanager: \(werte.count) Wert(e) in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+    var opWerte: [String: String] = [:]
+    if !opNamen.isEmpty {
+        let t = Date()
+        opWerte = try opHolen(opNamen, k)
+        log("1Password: \(opNamen.count) Wert(e) in \(sekunden(t)) s")
+    }
+    var werte: [String] = []
+    var bwAnzahl = 0
+    let tb = Date()
+    for n in namen {
+        if let w = opWerte[n] { werte.append(w) } else { werte.append(try wertHolen(n, k.refs[n]!, k)); bwAnzahl += 1 }
+    }
+    if bwAnzahl > 0 { log("Bitwarden: \(bwAnzahl) Wert(e) in \(sekunden(tb)) s") }
     return werte
 }
 

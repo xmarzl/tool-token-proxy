@@ -214,6 +214,49 @@ struct QuadratKnopf: ButtonStyle {
     }
 }
 
+/// Kleiner Schild-Knopf mit X: Freigabe widerrufen. Kein Text, kein Umbruch.
+struct SchildKnopf: ButtonStyle {
+    @Environment(\.isEnabled) private var aktiv
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Farbe.rot)
+            .frame(width: 32, height: 28)
+            .background(Abschraegung(ecke: 7).fill(Farbe.rot.opacity(configuration.isPressed ? 0.28 : 0.12)))
+            .overlay(Abschraegung(ecke: 7).stroke(Farbe.rot.opacity(0.55), lineWidth: 1))
+            .opacity(aktiv ? 1 : 0.35)
+    }
+}
+
+/// Reihe, die bei Platzmangel in die nächste Zeile umbricht (Dienst-Chips).
+struct Umbruch: Layout {
+    var abstand: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let breite = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, zeile: CGFloat = 0, maxX: CGFloat = 0
+        for s in subviews {
+            let g = s.sizeThatFits(.unspecified)
+            if x > 0, x + g.width > breite { x = 0; y += zeile + abstand; zeile = 0 }
+            x += g.width + abstand
+            zeile = max(zeile, g.height)
+            maxX = max(maxX, x - abstand)
+        }
+        return CGSize(width: maxX, height: y + zeile)
+    }
+
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = b.minX, y = b.minY, zeile: CGFloat = 0
+        for s in subviews {
+            let g = s.sizeThatFits(.unspecified)
+            if x > b.minX, x + g.width > b.maxX { x = b.minX; y += zeile + abstand; zeile = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
+            x += g.width + abstand
+            zeile = max(zeile, g.height)
+        }
+    }
+}
+
 // MARK: - Status
 
 struct Chip: View {

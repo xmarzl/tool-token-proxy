@@ -101,17 +101,20 @@ struct FreigabeKarte: View {
                 Text("noch \(f.restMinuten) min").font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
             }
             HStack(spacing: 4) {
-                ForEach(Array(f.dienste.prefix(3)), id: \.self) { d in
+                ForEach(Array(f.dienste.prefix(2)), id: \.self) { d in
                     Text(d).font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.violett)
+                        .lineLimit(1).fixedSize()
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Farbe.violett.opacity(0.14)))
                 }
-                if f.dienste.count > 3 {
-                    Text("+\(f.dienste.count - 3)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2)
+                if f.dienste.count > 2 {
+                    Text("+\(f.dienste.count - 2)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2).lineLimit(1).fixedSize()
                 }
                 Text("PID " + String(f.pid)).font(.system(size: 10, design: .monospaced)).foregroundStyle(Farbe.text2.opacity(0.7))
+                    .lineLimit(1).fixedSize()
                 Spacer(minLength: 4)
-                Button("Widerrufen", action: widerrufen).buttonStyle(KnopfStil(art: .gefahr, klein: true))
+                Button(action: widerrufen) { Image(systemName: "xmark.shield.fill") }
+                    .buttonStyle(SchildKnopf()).help("Freigabe widerrufen")
             }
             Fortschritt(anteil: f.anteil)
         }

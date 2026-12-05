@@ -292,19 +292,22 @@ struct SessionsAnsicht: View {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(f.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                                HStack(spacing: 5) {
+                                Umbruch(abstand: 5) {
                                     ForEach(f.dienste, id: \.self) { d in
                                         Text(d).font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.violett)
+                                            .lineLimit(1).fixedSize()
                                             .padding(.horizontal, 7).padding(.vertical, 2)
                                             .background(Capsule().fill(Farbe.violett.opacity(0.14)))
                                     }
                                     Text("PID " + String(f.pid)).font(.system(size: 11, design: .monospaced)).foregroundStyle(Farbe.text2)
+                                        .lineLimit(1).fixedSize()
                                 }
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 8) {
                                 Text("noch \(f.restMinuten) min").font(.system(size: 12, design: .monospaced)).foregroundStyle(Farbe.text2)
-                                Button("Widerrufen") { m.widerrufen(f.id); m.aktualisieren() }.buttonStyle(KnopfStil(art: .gefahr, klein: true))
+                                Button { m.widerrufen(f.id); m.aktualisieren() } label: { Image(systemName: "xmark.shield.fill") }
+                                    .buttonStyle(SchildKnopf()).help("Freigabe widerrufen")
                             }
                         }
                         Fortschritt(anteil: f.anteil)
